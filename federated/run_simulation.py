@@ -20,6 +20,11 @@ from models.multimodal_net import MultimodalNet
 from models.clinical_encoder import ClinicalEncoder
 from training.client_trainer import train_client_local, evaluate_model
 from federated.server import federated_averaging
+from federated.weight_inspector import (
+    print_client_upload,
+    print_server_aggregation,
+    print_server_broadcast,
+)
 
 
 def run_federated_simulation(
@@ -31,6 +36,7 @@ def run_federated_simulation(
     device: str = "cuda" if torch.cuda.is_available() else "cpu",
     output_log_path: str = "federated_training_log.json",
     output_model_path: str = "best_global_model.pt",
+    show_weights: bool = True,
 ):
     """
     Executes the multi-round federated simulation loop across 3 hospital clients.
@@ -50,9 +56,13 @@ def run_federated_simulation(
         get_client_loader(3, batch_size=batch_size, shuffle=True),
     ]
     val_loader = get_val_loader(batch_size=batch_size, shuffle=False)
+    client_names = [f"Hospital Client {i}" for i in range(1, 4)]
+    total_training_samples = sum(len(l.dataset) for l in client_loaders)
+
     print(f"  Client 1 samples: {len(client_loaders[0].dataset):,}")
     print(f"  Client 2 samples: {len(client_loaders[1].dataset):,}")
     print(f"  Client 3 samples: {len(client_loaders[2].dataset):,}")
+    print(f"  Total Pooled Training samples: {total_training_samples:,}")
     print(f"  Validation samples: {len(val_loader.dataset):,}")
 
     # 2. Instantiate Initial Global Model
@@ -72,9 +82,13 @@ def run_federated_simulation(
 
     # 3. Multi-Round Communication Loop
     for r in range(1, num_rounds + 1):
-        print(f"\n" + "-" * 60)
-        print(f"--- [Round {r}/{num_rounds}] Broadcasting Global Model to 3 Clients ---")
-        print("-" * 60)
+        print(f"\n" + "=" * 70)
+        print(f"COMMUNICATION ROUND {r}/{num_rounds}")
+        print("=" * 70)
+
+        # Broadcast global model to clients at start of round
+        if show_weights:
+            print_server_broadcast(r, client_names, global_model.state_dict())
 
         client_weights = []
         client_sample_counts = []
@@ -82,6 +96,7 @@ def run_federated_simulation(
 
         # Train at each simulated hospital client
         for client_idx, loader in enumerate(client_loaders, start=1):
+            client_name = f"Hospital Client {client_idx}"
             # Create local client model initialized with current global weights
             local_clinical_enc = ClinicalEncoder(input_dim=2, hidden_dim=32, output_dim=64)
             local_model = MultimodalNet(
@@ -97,22 +112,42 @@ def run_federated_simulation(
                 epochs=local_epochs,
                 lr=lr,
                 device=device,
-                client_name=f"Hospital Client {client_idx}",
+                client_name=client_name,
                 max_batches_per_epoch=max_batches,
             )
 
             client_weights.append(updated_weights)
-            client_sample_counts.append(len(loader.dataset))
+            sample_count = len(loader.dataset)
+            client_sample_counts.append(sample_count)
             final_local_loss = epoch_losses[-1]
             round_losses.append(final_local_loss)
 
-            print(
-                f"  Hospital Client {client_idx}: Trained | Final Local Loss: {final_local_loss:.4f}"
-            )
+            # Print transparent weight upload from client to server
+            if show_weights:
+                print_client_upload(
+                    client_name=client_name,
+                    client_idx=client_idx,
+                    sample_count=sample_count,
+                    total_samples=total_training_samples,
+                    weights=updated_weights,
+                )
+            else:
+                print(
+                    f"  {client_name}: Trained | Final Local Loss: {final_local_loss:.4f}"
+                )
 
         # 4. FedAvg Aggregation on Server
-        print(f"\n  [Server] Aggregating local client updates via FedAvg...")
         aggregated_weights = federated_averaging(client_weights, client_sample_counts)
+        if show_weights:
+            print_server_aggregation(
+                client_names=client_names,
+                client_sample_counts=client_sample_counts,
+                client_weights_list=client_weights,
+                aggregated_weights=aggregated_weights,
+            )
+        else:
+            print(f"\n  [Server] Aggregated local client updates via FedAvg.")
+
         global_model.load_state_dict(aggregated_weights)
 
         # 5. Evaluate Aggregated Global Model on Holdout Validation Set
@@ -121,7 +156,7 @@ def run_federated_simulation(
         val_acc = val_metrics["val_accuracy"]
 
         print(
-            f"  [Global Validation] Round {r}/{num_rounds} -> "
+            f"\n  [Global Validation] Round {r}/{num_rounds} -> "
             f"Loss: {val_loss:.4f} | Accuracy: {val_acc * 100:.2f}%"
         )
 
@@ -158,6 +193,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch-size", type=int, default=32, help="Batch size for DataLoaders")
     parser.add_argument("--max-batches", type=int, default=None, help="Limit batches per epoch for fast CPU testing")
     parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate")
+    parser.add_argument("--hide-weights", action="store_true", help="Suppress verbose weight transmission output")
     args = parser.parse_args()
 
     run_federated_simulation(
@@ -166,4 +202,5 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         max_batches=args.max_batches,
         lr=args.lr,
+        show_weights=not args.hide_weights,
     )
