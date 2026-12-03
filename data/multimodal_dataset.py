@@ -42,6 +42,19 @@ TRAIN_AGE_STD = 16.80
 #   Linux / macOS      : export FEDMED_DATA_DIR=/your/path/to/data_prep
 _FALLBACK_DATA_DIR = str(pathlib.Path(__file__).resolve().parent.parent / "data_prep")
 DEFAULT_DATA_DIR = os.environ.get("FEDMED_DATA_DIR", _FALLBACK_DATA_DIR)
+FEDMED_IMAGE_ROOT = os.environ.get("FEDMED_IMAGE_ROOT", "")
+
+
+def _resolve_image_path(img_path: str) -> str:
+    """Resolve local or Colab image paths when FEDMED_IMAGE_ROOT is configured."""
+    if not FEDMED_IMAGE_ROOT or os.path.exists(img_path):
+        return img_path
+    normalized = str(img_path).replace("\\", "/")
+    for marker in ("FedMed_Data/", "fedmed_images/"):
+        if marker in normalized:
+            rel = normalized.split(marker, 1)[1]
+            return os.path.join(FEDMED_IMAGE_ROOT, rel)
+    return os.path.join(FEDMED_IMAGE_ROOT, os.path.basename(normalized))
 
 
 def get_default_image_transform():
@@ -89,7 +102,7 @@ class MultimodalDataset(Dataset):
 
     def __getitem__(self, idx):
         
-        img_path = self.image_paths[idx]
+        img_path = _resolve_image_path(self.image_paths[idx])
         
         if os.path.exists(img_path):
             try:
@@ -119,14 +132,23 @@ class MultimodalDataset(Dataset):
         }
 
 
-def get_client_loader(client_id: int, batch_size: int = 32, shuffle: bool = True, num_workers: int = 0, data_dir: str = DEFAULT_DATA_DIR):
+def get_client_loader(
+    client_id: int,
+    batch_size: int = 32,
+    shuffle: bool = True,
+    num_workers: int = 0,
+    data_dir: str = DEFAULT_DATA_DIR,
+    non_iid: bool = False,
+):
     """
     Returns a PyTorch DataLoader for a specific simulated hospital client training partition.
     client_id: 1, 2, or 3
+    non_iid: If True, loads Stage 8 Dirichlet Non-IID partition instead of IID partition.
     """
-    file_path = os.path.join(data_dir, f"client_{client_id}.parquet")
+    suffix = "_non_iid" if non_iid else ""
+    file_path = os.path.join(data_dir, f"client_{client_id}{suffix}.parquet")
     if not os.path.exists(file_path):
-        file_path = os.path.join(data_dir, f"client_{client_id}.csv")
+        file_path = os.path.join(data_dir, f"client_{client_id}{suffix}.csv")
     
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"Client partition file not found: {file_path}")
