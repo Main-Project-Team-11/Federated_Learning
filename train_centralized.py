@@ -60,11 +60,13 @@ def train_centralized(
     print(f"  Validation samples: {len(val_loader.dataset):,}")
     print(f"  Test samples: {len(test_loader.dataset):,}")
 
-    # 2. Instantiate Model
-    clinical_enc = ClinicalEncoder(input_dim=2, hidden_dim=32, output_dim=64)
+    # 2. Instantiate Model (auto-detect 2 vs 8 clinical features)
+    num_clinical_features = int(train_loaders[0].dataset.clinical_features.shape[1])
+    print(f"  Clinical feature dim: {num_clinical_features}")
+    clinical_enc = ClinicalEncoder(input_dim=num_clinical_features, hidden_dim=32, output_dim=64)
     model = MultimodalNet(
         clinical_encoder_module=clinical_enc,
-        num_clinical_features=2,
+        num_clinical_features=num_clinical_features,
     ).to(device)
 
     # 3. Setup Loss and Optimizer
@@ -159,15 +161,15 @@ def train_centralized(
 
         # Load best centralized model
         best_cent = MultimodalNet(
-            clinical_encoder_module=ClinicalEncoder(input_dim=2, hidden_dim=32, output_dim=64),
-            num_clinical_features=2,
+            clinical_encoder_module=ClinicalEncoder(input_dim=num_clinical_features, hidden_dim=32, output_dim=64),
+            num_clinical_features=num_clinical_features,
         ).to(device)
         best_cent.load_state_dict(torch.load(output_model_path, map_location=device))
 
         # Load best global federated model
         best_fed = MultimodalNet(
-            clinical_encoder_module=ClinicalEncoder(input_dim=2, hidden_dim=32, output_dim=64),
-            num_clinical_features=2,
+            clinical_encoder_module=ClinicalEncoder(input_dim=num_clinical_features, hidden_dim=32, output_dim=64),
+            num_clinical_features=num_clinical_features,
         ).to(device)
         best_fed.load_state_dict(torch.load(global_model_path, map_location=device))
 
