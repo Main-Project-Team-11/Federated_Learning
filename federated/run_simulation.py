@@ -65,11 +65,13 @@ def run_federated_simulation(
     print(f"  Total Pooled Training samples: {total_training_samples:,}")
     print(f"  Validation samples: {len(val_loader.dataset):,}")
 
-    # 2. Instantiate Initial Global Model
-    clinical_enc = ClinicalEncoder(input_dim=2, hidden_dim=32, output_dim=64)
+    # 2. Instantiate Initial Global Model (auto-detect 2 vs 8 clinical features)
+    num_clinical_features = int(client_loaders[0].dataset.clinical_features.shape[1])
+    print(f"  Clinical feature dim: {num_clinical_features}")
+    clinical_enc = ClinicalEncoder(input_dim=num_clinical_features, hidden_dim=32, output_dim=64)
     global_model = MultimodalNet(
         clinical_encoder_module=clinical_enc,
-        num_clinical_features=2,
+        num_clinical_features=num_clinical_features,
     ).to(device)
 
     best_val_loss = float("inf")
@@ -98,10 +100,10 @@ def run_federated_simulation(
         for client_idx, loader in enumerate(client_loaders, start=1):
             client_name = f"Hospital Client {client_idx}"
             # Create local client model initialized with current global weights
-            local_clinical_enc = ClinicalEncoder(input_dim=2, hidden_dim=32, output_dim=64)
+            local_clinical_enc = ClinicalEncoder(input_dim=num_clinical_features, hidden_dim=32, output_dim=64)
             local_model = MultimodalNet(
                 clinical_encoder_module=local_clinical_enc,
-                num_clinical_features=2,
+                num_clinical_features=num_clinical_features,
             ).to(device)
             local_model.load_state_dict(global_model.state_dict())
 
