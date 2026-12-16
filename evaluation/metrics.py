@@ -65,6 +65,57 @@ def compute_clinical_metrics(model, test_loader, device="cpu", threshold=0.5):
     return metrics, all_targets, all_probabilities
 
 
+def evaluate_clinical_metrics(model, loader, device="cpu", max_batches=None, desc="Eval", threshold=0.5):
+    """Evaluate model loss and clinical classification metrics for training loops."""
+    model = model.to(device)
+    model.eval()
+    criterion = torch.nn.BCEWithLogitsLoss()
+    total_loss = 0.0
+    total_samples = 0
+    all_targets = []
+    all_probabilities = []
+
+    with torch.no_grad():
+        for batch_idx, batch in enumerate(loader):
+            if max_batches is not None and batch_idx >= max_batches:
+                break
+            images = batch["image"].to(device)
+            clinical = batch["clinical"].to(device)
+            labels = batch["label"].to(device, dtype=torch.float32).reshape(-1)
+            logits = model(images, clinical).reshape(-1)
+            loss = criterion(logits, labels)
+            batch_size = labels.numel()
+            total_loss += float(loss.item()) * batch_size
+            total_samples += batch_size
+            all_targets.extend(labels.cpu().tolist())
+            all_probabilities.extend(torch.sigmoid(logits).cpu().tolist())
+
+    if not all_targets:
+        raise ValueError(f"{desc}: loader produced no samples")
+
+    predictions = [int(p >= threshold) for p in all_probabilities]
+    tn, fp, fn, tp = confusion_matrix(all_targets, predictions, labels=[0, 1]).ravel()
+    try:
+        roc_auc = float(roc_auc_score(all_targets, all_probabilities))
+    except ValueError:
+        roc_auc = 0.0
+
+    return {
+        "loss": total_loss / max(total_samples, 1),
+        "accuracy": float(accuracy_score(all_targets, predictions)),
+        "sensitivity": float(recall_score(all_targets, predictions, zero_division=0)),
+        "specificity": float(tn / (tn + fp)) if (tn + fp) else 0.0,
+        "precision": float(precision_score(all_targets, predictions, zero_division=0)),
+        "f1": float(f1_score(all_targets, predictions, zero_division=0)),
+        "roc_auc": roc_auc,
+        "tp": int(tp),
+        "fp": int(fp),
+        "tn": int(tn),
+        "fn": int(fn),
+        "num_samples": len(all_targets),
+    }
+
+
 def evaluate_checkpoint(
     checkpoint_path,
     test_loader,
