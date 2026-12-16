@@ -196,6 +196,8 @@ if __name__ == "__main__":
     parser.add_argument("--max-batches", type=int, default=None, help="Limit batches per epoch for fast CPU testing")
     parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate")
     parser.add_argument("--hide-weights", action="store_true", help="Suppress verbose weight transmission output")
+    parser.add_argument("--output-model-path", default="best_global_model.pt", help="Path to save best global model")
+    parser.add_argument("--output-log-path", default="federated_training_log.json", help="Path to save training log")
     args = parser.parse_args()
 
     run_federated_simulation(
@@ -204,5 +206,7 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         max_batches=args.max_batches,
         lr=args.lr,
+        output_log_path=args.output_log_path,
+        output_model_path=args.output_model_path,
         show_weights=not args.hide_weights,
     )

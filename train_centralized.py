@@ -216,6 +216,9 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate")
     parser.add_argument("--max-batches", type=int, default=None, help="Batch limit per epoch for fast CPU testing")
     parser.add_argument("--no-compare", action="store_true", help="Skip benchmark comparison against global model")
+    parser.add_argument("--output-model-path", default="best_centralized_model.pt", help="Path to save best centralized model")
+    parser.add_argument("--output-log-path", default="centralized_training_log.json", help="Path to save training log")
+    parser.add_argument("--global-model-path", default="best_global_model.pt", help="Path to federated global model for comparison")
     args = parser.parse_args()
 
     train_centralized(
@@ -223,5 +226,8 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         lr=args.lr,
         max_batches=args.max_batches,
+        output_model_path=args.output_model_path,
+        output_log_path=args.output_log_path,
         compare_with_global=not args.no_compare,
+        global_model_path=args.global_model_path,
     )
