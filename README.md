@@ -32,7 +32,8 @@ Our primary goal for the 30% milestone is to deliver a **functional, end-to-end 
 
 | Phase | Milestone Task | Assigned Role | Status | Deliverables / Notes |
 |---|---|---|---|---|
-| **Phase 1** | **Multimodal Data Pipeline & QA** | **Member 1 (Data Lead)** | **COMPLETED** | • **118,654** clean, model-ready records (NIH & CheXpert).<br>• **36,324** unique patients with zero data leakage.<br>• 3 hospital client DataLoaders + Val + Test loaders ready.<br>• Verified with automated integration test suite.<br>• Integration guide created in [`data/README.md`](data/README.md). |
+| **Phase 1 (30%)** | **Multimodal Data Pipeline & QA** | **Member 1 (Aron - Data Lead)** | **COMPLETED** | • **118,654** clean, model-ready records (NIH & CheXpert).<br>• **36,324** unique patients with zero data leakage.<br>• 3 hospital client DataLoaders + Val + Test loaders ready.<br>• Integration guide created in [`data/README.md`](data/README.md). |
+| **Phase 1B (50% & 75%)** | **Non-IID + MIMIC 8-Param + SQLite DB** | **Member 1 (Aron - Data & Registry)** | **COMPLETED** | • **50%:** Non-IID Dirichlet partitions ([`stage8_non_iid_partitions.py`](scripts/stage8_non_iid_partitions.py), `non_iid=True`).<br>• **75%:** MIMIC-CXR + MIMIC-IV 8-feature splits ([`stage9_prepare_mimic_splits.py`](scripts/stage9_prepare_mimic_splits.py)) — **12,624** records (`8,784` train / `1,881` val / `1,959` test), FedAvg ROC-AUC `0.7053` vs Centralized `0.6611`.<br>• **75%:** SQLite registry [`data/database.py`](data/database.py) (`fedmed_registry.db`) verified via [`tests/test_aron_50_75.py`](tests/test_aron_50_75.py). |
 | **Phase 2** | **Vision Encoder & Multimodal Architecture** | **Member 2 (Vision Lead)** | **IN PROGRESS** | • Constructing ViT image encoder and patch embedding.<br>• Designing multimodal fusion layer.<br>• Assembling `MultimodalNet` binary classification model. |
 | **Phase 3** | **Clinical Encoder & Centralized Baseline** | **Member 4 (Clinical & Training Lead)** | **IN PROGRESS** | • Implementing tabular `ClinicalEncoder` MLP.<br>• Writing local client training loop with weighted BCE loss (`pos_weight = 18.60`).<br>• Setting up centralized pooled-data training benchmark. |
 | **Phase 4** | **Federated Simulation & FedAvg Server** | **Member 3 (FL Lead)** | **IN PROGRESS** | • Building FedAvg server weight aggregation.<br>• Orchestrating multi-round communication across 3 clients.<br>• Logging federated convergence curves. |
@@ -80,7 +81,7 @@ Whenever starting a new feature or handing off a task to an AI agent, follow thi
    - Verify batch keys and tensor shapes:
      ```python
      batch["image"]       # torch.Tensor [B, 3, 224, 224], torch.float32, ImageNet normalized
-     batch["clinical"]    # torch.Tensor [B, 2], torch.float32 -> [age_zscore, sex_binary]
+     batch["clinical"]    # torch.Tensor [B, 2] (NIH/CheXpert) or [B, 8] (MIMIC 8-param), torch.float32
      batch["label"]       # torch.Tensor [B, 1], torch.float32 -> 0.0 (Normal) or 1.0 (Pneumonia)
      batch["patient_id"]  # list of strings (length B)
      batch["source"]      # list of strings (length B) -> 'nih' or 'chexpert'
@@ -138,6 +139,8 @@ Main_Project/
 │   ├── stage5_dataset_statistics.py    # Stage 5: Imbalance & statistics computation
 │   ├── stage6_patient_level_split.py   # Stage 6: Disjoint patient-level train/val/test split
 │   ├── stage7_client_partitions.py     # Stage 7: Disjoint 3-client hospital partitioning
+│   ├── stage8_non_iid_partitions.py    # Stage 8 (50%): Non-IID Dirichlet client partitions
+│   ├── stage9_prepare_mimic_splits.py  # Stage 9 (75%): MIMIC 8-parameter splits & stats
 │   └── verify_pipeline_integration.py  # Automated integration test suite
 │
 ├── team_tasks_30pct/                   # Role specifications for 30% milestone
