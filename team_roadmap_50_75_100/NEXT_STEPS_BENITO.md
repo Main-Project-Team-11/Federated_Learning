@@ -48,3 +48,4 @@
 ### Step 4: Verify & Push
 1. Test the Streamlit dashboard locally against the real MIMIC JSON logs / `fedmed_registry.db`.
 2. Commit and push to your feature branch.
+
