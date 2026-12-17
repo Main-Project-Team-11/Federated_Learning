@@ -192,9 +192,9 @@ Deliver the complete production-grade Model Registry with programmatic version r
 
 ## 6. Aron's Deliverables Summary Table
 
-| Milestone | Deliverable Name | File Outputs | Verified By |
-|---|---|---|---|
-| **30% (Done)** | Data Cleaning & IID Partitions | `canonical_metadata.parquet`, `train.parquet`, `client_1/2/3.parquet` | `verify_pipeline_integration.py` |
-| **50%** | Non-IID Dirichlet Partitions | `scripts/stage8_non_iid_partitions.py`, `client_1/2/3_non_iid.parquet` | Label skew plot & Zero-leakage test |
-| **75%** | MIMIC-CXR & SQLite Database | `stage9_prepare_mimic.py`, `data/database.py`, `fedmed_registry.db` | SQLite table queries |
-| **100%** | Model Rollback & Full Pipeline | `models/model_registry.py`, automated rollback tests | Rollback verification script |
+| Milestone | Deliverable Name | File Outputs | Verified By | Status |
+|---|---|---|---|---|
+| **30% (Done)** | Data Cleaning & IID Partitions | `canonical_metadata.parquet`, `train.parquet`, `client_1/2/3.parquet` | `verify_pipeline_integration.py` | **COMPLETED** |
+| **50% (Done)** | Non-IID Dirichlet Partitions | `scripts/stage8_non_iid_partitions.py`, `client_1/2/3_non_iid.parquet` | `tests/test_aron_50_75.py` | **COMPLETED** |
+| **75% (Done)** | MIMIC-CXR/IV (8-Param) & SQLite DB | `scripts/stage9_prepare_mimic_splits.py`, `data/database.py`, Colab MIMIC benchmark (12,624 records; FedAvg ROC-AUC `0.7053` vs Centralized `0.6611`) | `tests/test_aron_50_75.py` & Colab GPU run | **COMPLETED** |
+| **100%** | Model Rollback & Full Pipeline | `models/model_registry.py`, automated rollback tests | Rollback verification script | **UPCOMING** |

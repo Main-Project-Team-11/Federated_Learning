@@ -3,7 +3,13 @@
 > *Module:* `data/` & `scripts/`  
 > *Target Audience:* Member 2 (Vision Lead), Member 3 (FL Lead), Member 4 (Clinical & Benchmark Lead), Project Evaluators
 
-Welcome to the **FedMed Multimodal Data Pipeline**. This module acquires, cleans, harmonizes, validates, splits, and serves paired Chest X-ray images and clinical tabular features (Age, Sex) for federated pneumonia detection across simulated hospital clients.
+Welcome to the **FedMed Multimodal Data Pipeline**. This module acquires, cleans, harmonizes, validates, splits, and serves paired Chest X-ray images and clinical tabular features (**2 features** for NIH/CheXpert; **8 features** for MIMIC-CXR/MIMIC-IV) for federated pneumonia detection across simulated hospital clients.
+
+> [!NOTE]
+> **50% & 75% Updates (`data/multimodal_dataset.py`):**
+> - **50% Non-IID:** Pass `non_iid=True` to `get_client_loader(client_id, non_iid=True)` to load Dirichlet-skewed client partitions (`client_{id}_non_iid.parquet`).
+> - **75% MIMIC 8-Parameter Mode:** Point `FEDMED_DATA_DIR` to the Stage 9 MIMIC split directory (and `FEDMED_IMAGE_ROOT` to the extracted MIMIC `.jpg` folder if running in Colab). `MultimodalDataset` auto-detects the 6 ICU vital columns (`spo2`, `resp_rate`, `heart_rate`, `temp_c`, `sbp`, `dbp`) and `clinical_stats.json`, returning `batch["clinical"]` with shape `[B, 8]` instead of `[B, 2]`.
+> - **Experiment Registry:** Use `data/database.py` (`fedmed_registry.db`) to log rounds, client metrics, and model checkpoints.
 
 ---
 
