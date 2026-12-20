@@ -44,6 +44,7 @@ import torch
 import torch.nn as nn
 from torchvision import models as tv_models
 from models.clinical_encoder import ClinicalEncoder
+from models.transformer_fusion import TransformerFusion
 
 
 # ---------------------------------------------------------------------------
@@ -270,13 +271,18 @@ class MultimodalNet(nn.Module):
 
     Args:
         clinical_encoder_module: An nn.Module mapping [B, num_features] -> [B, clin_embed_dim].
-                                 If None, a built-in fallback encoder is used.
+                                 If None, a built-in ClinicalEncoder is used.
         img_embed_dim:           Image embedding dimension (default: 256).
         clin_embed_dim:          Clinical embedding dimension (default: 64).
         num_clinical_features:   Number of input clinical features (default: 2).
                                  Only used when clinical_encoder_module is None.
         vit_variant:             Torchvision ViT model name (default: "vit_b_16").
         pretrained:              Whether to load pretrained ViT weights (default: True).
+        fused_dim:               Shared Transformer fusion dimension (default: 256).
+        fusion_nheads:           Number of attention heads in TransformerFusion (default: 4).
+        fusion_num_layers:       Number of TransformerEncoder layers (default: 1).
+        fusion_dropout:          Dropout rate in TransformerFusion (default: 0.1).
+        fusion_type:             "transformer" (50% milestone default) or "concat" (30% baseline).
     """
 
     def __init__(
@@ -287,6 +293,11 @@ class MultimodalNet(nn.Module):
         num_clinical_features: int = 2,
         vit_variant: str = "vit_b_16",
         pretrained: bool = True,
+        fused_dim: int = 256,
+        fusion_nheads: int = 4,
+        fusion_num_layers: int = 1,
+        fusion_dropout: float = 0.1,
+        fusion_type: str = "transformer",
     ) -> None:
         super().__init__()
 
@@ -306,11 +317,25 @@ class MultimodalNet(nn.Module):
                 output_dim=clin_embed_dim,
             )
 
-        # Fusion & classification (Member 2)
-        self.fusion_classifier = FusionClassifier(
-            img_embed_dim=img_embed_dim,
-            clin_embed_dim=clin_embed_dim,
-        )
+        # Fusion & classification (Member 2 — 50% Transformer Encoder Fusion)
+        if fusion_type == "transformer":
+            self.fusion_classifier = TransformerFusion(
+                img_dim=img_embed_dim,
+                clin_dim=clin_embed_dim,
+                fused_dim=fused_dim,
+                nheads=fusion_nheads,
+                num_layers=fusion_num_layers,
+                dropout=fusion_dropout,
+            )
+        elif fusion_type == "concat":
+            self.fusion_classifier = FusionClassifier(
+                img_embed_dim=img_embed_dim,
+                clin_embed_dim=clin_embed_dim,
+            )
+        else:
+            raise ValueError(
+                f"Unsupported fusion_type '{fusion_type}'. Expected 'transformer' or 'concat'."
+            )
 
     def forward(
         self, images: torch.Tensor, clinical_features: torch.Tensor
@@ -320,7 +345,7 @@ class MultimodalNet(nn.Module):
 
         Args:
             images:            Chest X-ray images [B, 3, 224, 224], float32.
-            clinical_features: Clinical features  [B, 2], float32.
+            clinical_features: Clinical features  [B, num_clinical_features], float32.
 
         Returns:
             Unnormalized logits [B, 1], float32.

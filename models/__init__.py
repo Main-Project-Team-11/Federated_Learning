@@ -8,5 +8,6 @@ Exports the core multimodal architecture components for federated pneumonia dete
   - MultimodalNet: Assembled multimodal model combining vision and clinical pathways.
 """
 from models.multimodal_net import ImageEncoder, FusionClassifier, MultimodalNet
+from models.transformer_fusion import TransformerFusion
 
-__all__ = ["ImageEncoder", "FusionClassifier", "MultimodalNet"]
+__all__ = ["ImageEncoder", "FusionClassifier", "TransformerFusion", "MultimodalNet"]
