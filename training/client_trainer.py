@@ -3,6 +3,8 @@ import torch.nn as nn
 import torch.optim as optim
 from tqdm import tqdm
 
+from federated.fedprox import compute_proximal_loss
+
 
 def train_client_local(
     model: nn.Module,
@@ -13,9 +15,13 @@ def train_client_local(
     device: str = "cuda" if torch.cuda.is_available() else "cpu",
     client_name: str = "Client",
     max_batches_per_epoch: int | None = None,
+    global_params=None,
+    mu: float = 0.0,
 ):
     """
     Executes local training on a simulated hospital client partition for E epochs.
+    When ``global_params`` and ``mu > 0`` are provided, applies FedProx proximal
+    regularization: L_BCE + (mu / 2) * ||w - w^t||_2^2.
     Returns (updated_state_dict, list_of_epoch_losses).
     """
     model.to(device)
@@ -24,6 +30,7 @@ def train_client_local(
     pos_weight = torch.tensor([pos_weight_val], device=device)
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-4)
+    use_fedprox = global_params is not None and mu > 0.0
 
     epoch_losses = []
 
@@ -47,6 +54,8 @@ def train_client_local(
             labels = labels.reshape(-1)
 
             loss = criterion(logits, labels)
+            if use_fedprox:
+                loss = loss + compute_proximal_loss(model, global_params, mu=mu)
             loss.backward()
             optimizer.step()
 

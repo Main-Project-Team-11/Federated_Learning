@@ -63,6 +63,7 @@ data_prep/
 *.bin
 checkpoints/
 saved_models/
+weights/
 runs/
 outputs/
 

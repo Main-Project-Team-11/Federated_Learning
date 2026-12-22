@@ -45,12 +45,13 @@ def print_server_aggregation(
     client_sample_counts: list[int],
     client_weights_list: list[dict],
     aggregated_weights: dict,
+    algorithm: str = "FedAvg",
 ) -> None:
-    """Log FedAvg aggregation summary on the server."""
+    """Log server aggregation summary."""
     n_params, l2_norm = _summarize_state_dict(aggregated_weights)
     total_samples = sum(client_sample_counts)
     print(
-        f"\n  [Server Aggregation] FedAvg combined {len(client_weights_list)} clients "
+        f"\n  [Server Aggregation] {algorithm} combined {len(client_weights_list)} clients "
         f"({total_samples:,} total samples) -> Global L2={l2_norm:.2f} ({n_params:,} params)."
     )
 
