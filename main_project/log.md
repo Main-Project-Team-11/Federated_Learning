@@ -486,6 +486,30 @@ This document maintains a practical, continuously updated record of development 
 - **Member 1 Milestone Definition of Done is 100% complete and verified.**
 - Ready for handoff to Member 2 (ViT Vision Encoder), Member 4 (Clinical Encoder), and Member 3 (Federated Simulation).
 
+---
+
+## 2026-09-27 — Member 3: Federated Learning Simulation & FedAvg Server Implementation (30% Milestone)
+
+### Completed
+- Implemented `federated/server.py` (`federated_averaging()` with `is_floating_point()` integer buffer safeguards).
+- Implemented `federated/run_simulation.py`, `federated/weight_logger.py`, `federated/metrics.py`, `federated/visualize.py`, and `tests/test_federated.py`.
+- Verified 30% FedAvg pipeline on 3 IID hospital clients.
+
+---
+
+## 2026-12-22 — Member 3 (Aswin): 50% Milestone — FedProx & Non-IID Federated Pipeline
+
+### Completed
+- Synced `main` with `origin/main` (incorporating Member 1's Stage 8 Non-IID Dirichlet partitions, Stage 9 MIMIC 8-feature loaders, and Member 2's `TransformerFusion`) on branch `feature/member-3-50pct`.
+- Generated Stage 8 Non-IID Dirichlet partitions (`scripts/stage8_non_iid_partitions.py`, $\alpha=0.5$, zero patient overlap).
+- Implemented `federated/fedprox.py` (`snapshot_global_parameters`, `compute_proximal_loss`, `select_participating_clients`).
+- Extended `training/client_trainer.py` (`train_client_local`) with backwards-compatible FedProx proximal regularization (`global_params`, `mu`).
+- Upgraded `federated/server.py` (`aggregate_updates`), `federated/run_simulation.py` (`--algo {fedavg,fedprox}`, `--mu`, `--non-iid`, `--fusion-type`, `--vit-variant`, `--client-fraction`, `--clinical-metrics`, unified `weight_inspector` + `weight_logger` + `metrics` + `visualize`), and `federated/compare_algorithms.py` (controlled FedAvg vs FedProx Non-IID benchmark + 2x2 comparison plot).
+- Extended `tests/test_federated.py` with FedProx math, drift reduction, dynamic client scheduling, and 8-dim `TransformerFusion` tests.
+
+### Verification
+- Executed `.\.venv\Scripts\python.exe -m unittest tests/test_federated.py tests/test_vision_and_fusion.py tests/test_aron_50_75.py -v` -> 16/16 PASSED.
+
 
 
 

@@ -11,13 +11,19 @@ Tests:
 import copy
 import os
 import sys
+import unittest
 import torch
 import torch.nn as nn
 
 # Ensure parent directory is on sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from federated.server import federated_averaging
+from federated.fedprox import (
+    compute_proximal_loss,
+    select_participating_clients,
+    snapshot_global_parameters,
+)
+from federated.server import aggregate_updates, federated_averaging
 from models.multimodal_net import MultimodalNet
 from models.clinical_encoder import ClinicalEncoder
 from training.client_trainer import train_client_local, evaluate_model
@@ -111,19 +117,131 @@ def test_local_trainer_and_eval() -> None:
     print("[PASS] Test 3 — Local client training and evaluation routines verified.")
 
 
+def test_fedprox_proximal_loss_math() -> None:
+    """Verify FedProx proximal penalty: (mu / 2) * ||w - w^t||_2^2."""
+    global_model = nn.Linear(2, 1, bias=True)
+    with torch.no_grad():
+        global_model.weight.fill_(1.0)
+        global_model.bias.fill_(0.5)
+
+    local_model = copy.deepcopy(global_model)
+    with torch.no_grad():
+        local_model.weight.fill_(3.0)  # delta = 2.0 across 2 elements -> sq sum = 8.0
+        local_model.bias.fill_(1.5)    # delta = 1.0 across 1 element  -> sq sum = 1.0
+    # Total ||w - w^t||_2^2 = 9.0; with mu = 0.2 -> (0.2 / 2) * 9.0 = 0.9
+
+    loss_from_module = compute_proximal_loss(local_model, global_model, mu=0.2)
+    snapshot = snapshot_global_parameters(global_model)
+    loss_from_snapshot = compute_proximal_loss(local_model, snapshot, mu=0.2)
+    loss_zero_mu = compute_proximal_loss(local_model, snapshot, mu=0.0)
+
+    assert torch.isclose(loss_from_module, torch.tensor(0.9)), f"Expected 0.9, got {loss_from_module.item()}"
+    assert torch.isclose(loss_from_snapshot, torch.tensor(0.9)), f"Snapshot mismatch: {loss_from_snapshot.item()}"
+    assert torch.isclose(loss_zero_mu, torch.tensor(0.0)), f"Zero mu should return 0.0, got {loss_zero_mu.item()}"
+    print("[PASS] Test 4 — FedProx proximal loss mathematics verified.")
+
+
+def test_fedprox_reduces_client_drift() -> None:
+    """Verify FedProx constrains local weights closer to w^t than FedAvg."""
+    torch.manual_seed(0)
+    base_model = nn.Sequential(nn.Linear(4, 8), nn.ReLU(), nn.Linear(8, 1))
+    # Wrap to match MultimodalNet(images, clinical) signature
+    class _TinyMulti(nn.Module):
+        def __init__(self, net):
+            super().__init__()
+            self.net = net
+        def forward(self, images, clinical):
+            return self.net(clinical)
+
+    w0_model = _TinyMulti(base_model)
+    global_snapshot = snapshot_global_parameters(w0_model)
+
+    loader = [
+        {
+            "image": torch.zeros(4, 3, 4, 4),
+            "clinical": torch.randn(4, 4),
+            "label": torch.tensor([[1.0], [1.0], [0.0], [1.0]]),
+        }
+    ]
+
+    m_avg = copy.deepcopy(w0_model)
+    sd_avg, _ = train_client_local(m_avg, loader, epochs=3, lr=1e-2, device="cpu", global_params=None, mu=0.0)
+
+    m_prox = copy.deepcopy(w0_model)
+    sd_prox, _ = train_client_local(m_prox, loader, epochs=3, lr=1e-2, device="cpu", global_params=global_snapshot, mu=2.0)
+
+    drift_avg = sum((sd_avg[k] - global_snapshot[k]).pow(2).sum().item() for k in global_snapshot) ** 0.5
+    drift_prox = sum((sd_prox[k] - global_snapshot[k]).pow(2).sum().item() for k in global_snapshot) ** 0.5
+
+    assert drift_prox < drift_avg, f"Expected FedProx drift ({drift_prox:.4f}) < FedAvg drift ({drift_avg:.4f})"
+    print(f"[PASS] Test 5 — FedProx reduced client drift ({drift_avg:.4f} -> {drift_prox:.4f}).")
+
+
+def test_client_selection_scheduling() -> None:
+    """Verify dynamic per-round client scheduling."""
+    assert select_participating_clients([1, 2, 3], fraction=1.0, seed=42, round_num=1) == [1, 2, 3]
+    sub1 = select_participating_clients([1, 2, 3], fraction=0.67, seed=42, round_num=1)
+    sub2 = select_participating_clients([1, 2, 3], fraction=0.67, seed=42, round_num=1)
+    assert len(sub1) == 2 and sub1 == sub2
+    assert set(sub1).issubset({1, 2, 3})
+    print("[PASS] Test 6 — Dynamic client selection scheduling verified.")
+
+
+def test_multimodal_8dim_fedprox_and_server_dispatch() -> None:
+    """Verify 8-feature MIMIC TransformerFusion compatibility with FedProx & aggregate_updates."""
+    clin_enc = ClinicalEncoder(input_dim=8, hidden_dim=32, output_dim=64)
+    model = MultimodalNet(
+        clinical_encoder_module=clin_enc,
+        num_clinical_features=8,
+        fusion_type="transformer",
+        pretrained=False,
+    )
+    global_snapshot = snapshot_global_parameters(model)
+    mock_loader = [
+        {
+            "image": torch.randn(2, 3, 224, 224),
+            "clinical": torch.randn(2, 8),
+            "label": torch.tensor([[1.0], [0.0]]),
+        }
+    ]
+    sd1, losses1 = train_client_local(
+        copy.deepcopy(model), mock_loader, epochs=1, lr=1e-4, device="cpu", global_params=global_snapshot, mu=0.01
+    )
+    sd2, _ = train_client_local(
+        copy.deepcopy(model), mock_loader, epochs=1, lr=1e-4, device="cpu", global_params=global_snapshot, mu=0.01
+    )
+    assert len(losses1) == 1 and losses1[0] > 0.0
+
+    agg = aggregate_updates([sd1, sd2], [100, 200], algorithm="fedprox")
+    res = model.load_state_dict(agg)
+    assert len(res.missing_keys) == 0 and len(res.unexpected_keys) == 0
+    print("[PASS] Test 7 — 8-dim TransformerFusion FedProx & server dispatch verified.")
+
+
+class TestFederatedPipeline(unittest.TestCase):
+    """Unittest discovery wrapper for Member 3 (30% & 50%) tests."""
+
+    def test_fedavg_mathematical_precision(self) -> None:
+        test_fedavg_mathematical_precision()
+
+    def test_multimodal_fedavg_round_trip(self) -> None:
+        test_multimodal_fedavg_round_trip()
+
+    def test_local_trainer_and_eval(self) -> None:
+        test_local_trainer_and_eval()
+
+    def test_fedprox_proximal_loss_math(self) -> None:
+        test_fedprox_proximal_loss_math()
+
+    def test_fedprox_reduces_client_drift(self) -> None:
+        test_fedprox_reduces_client_drift()
+
+    def test_client_selection_scheduling(self) -> None:
+        test_client_selection_scheduling()
+
+    def test_multimodal_8dim_fedprox_and_server_dispatch(self) -> None:
+        test_multimodal_8dim_fedprox_and_server_dispatch()
+
+
 if __name__ == "__main__":
-    print("=" * 60)
-    print("MEMBER 3 — FEDERATED LEARNING PIPELINE UNIT TESTS")
-    print("=" * 60)
-    print()
-
-    test_fedavg_mathematical_precision()
-    print()
-    test_multimodal_fedavg_round_trip()
-    print()
-    test_local_trainer_and_eval()
-
-    print()
-    print("=" * 60)
-    print("ALL MEMBER 3 TESTS PASSED SUCCESSFULLY")
-    print("=" * 60)
+    unittest.main(verbosity=2)

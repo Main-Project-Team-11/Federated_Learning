@@ -51,3 +51,24 @@ def federated_averaging(
                 global_weights[key] += w_k[key].to(torch.float32) * weight_factor
 
     return global_weights
+
+
+def aggregate_updates(
+    client_weights_list: List[Dict[str, torch.Tensor]],
+    client_sample_counts: List[int],
+    algorithm: str = "fedavg",
+) -> Dict[str, torch.Tensor]:
+    """
+    Dispatch server-side aggregation for supported federated algorithms.
+
+    Both FedAvg and FedProx aggregate client models via sample-weighted
+    averaging on the server; FedProx differs by adding a proximal term
+    during local client optimization.
+    """
+    algo = algorithm.lower().strip()
+    if algo not in {"fedavg", "fedprox"}:
+        raise ValueError(
+            f"Unsupported aggregation algorithm '{algorithm}'. "
+            "Expected 'fedavg' or 'fedprox'."
+        )
+    return federated_averaging(client_weights_list, client_sample_counts)
