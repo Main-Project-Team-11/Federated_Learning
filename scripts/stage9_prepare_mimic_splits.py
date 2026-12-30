@@ -32,6 +32,42 @@ def _split_70_15_15(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return arr[:n_tr], arr[n_tr : n_tr + n_va], arr[n_tr + n_va :]
 
 
+def _discover_images(image_dir: str) -> dict[str, str]:
+    """
+    Recursively index .jpg images under image_dir (searching all mimic_part_*
+    subdirectories when present, or image_dir recursively otherwise).
+
+    Returns a dictionary mapping image stem (sample_id) -> absolute file path.
+    Raises ValueError on invalid directory, duplicate stems, or zero images found.
+    """
+    if not image_dir or not os.path.isdir(image_dir):
+        raise FileNotFoundError(f"Image root directory does not exist or is not a directory: {image_dir}")
+
+    root = pathlib.Path(image_dir).resolve()
+    part_dirs = sorted(p for p in root.glob("mimic_part_*") if p.is_dir())
+    search_roots = part_dirs if part_dirs else [root]
+
+    image_index: dict[str, str] = {}
+    for search_root in search_roots:
+        for dirpath, _, filenames in os.walk(search_root):
+            for fname in filenames:
+                if not fname.lower().endswith(".jpg"):
+                    continue
+                stem = os.path.splitext(fname)[0]
+                abs_path = os.path.abspath(os.path.join(dirpath, fname))
+                if stem in image_index:
+                    raise ValueError(
+                        f"Duplicate image stem '{stem}' found at '{abs_path}' "
+                        f"(already indexed at '{image_index[stem]}')."
+                    )
+                image_index[stem] = abs_path
+
+    if not image_index:
+        raise ValueError(f"No .jpg images found under image root: {root}")
+
+    return image_index
+
+
 def prepare_mimic_splits(
     input_csv: str,
     output_dir: str,
@@ -42,15 +78,47 @@ def prepare_mimic_splits(
     """Split MIMIC 8-parameter cohort into train/val/test, IID clients, and Non-IID clients."""
     os.makedirs(output_dir, exist_ok=True)
     df = pd.read_csv(input_csv)
+    csv_total_records = int(len(df))
 
     # Require complete vital presence (spo2 + heart_rate) and valid age/sex
     df = df[df["spo2"].notna() & df["heart_rate"].notna()].copy()
     df = df[df["age"].between(1, 105) & df["sex"].isin(["M", "F"])].copy()
+    after_clinical_records = int(len(df))
 
-    if image_dir and os.path.isdir(image_dir):
-        available = set(os.listdir(image_dir))
-        df = df[df["sample_id"].apply(lambda s: f"{s}.jpg" in available)].copy()
-        df["image_path"] = df["sample_id"].apply(lambda s: os.path.join(image_dir, f"{s}.jpg"))
+    image_stats = {
+        "csv_total_records": csv_total_records,
+        "after_clinical_filter": after_clinical_records,
+        "indexed_images": 0,
+        "matched_records": after_clinical_records,
+        "missing_records": 0,
+        "retained_records": after_clinical_records,
+    }
+
+    if image_dir is not None:
+        image_index = _discover_images(image_dir)
+        sample_ids = df["sample_id"].astype(str)
+        matched_paths = sample_ids.map(image_index)
+        matched_mask = matched_paths.notna()
+
+        matched_count = int(matched_mask.sum())
+        missing_count = int((~matched_mask).sum())
+
+        df = df[matched_mask].copy()
+        df["image_path"] = matched_paths[matched_mask].to_numpy()
+
+        image_stats.update(
+            {
+                "indexed_images": len(image_index),
+                "matched_records": matched_count,
+                "missing_records": missing_count,
+                "retained_records": int(len(df)),
+            }
+        )
+        print(
+            f"[Image Discovery] Indexed: {len(image_index):,} | "
+            f"Matched: {matched_count:,} | Missing: {missing_count:,} | "
+            f"Retained: {len(df):,}"
+        )
 
     if len(df) == 0:
         raise ValueError("No valid MIMIC records remain after filtering.")
@@ -97,11 +165,20 @@ def prepare_mimic_splits(
     # 3 IID Hospital Clients from train_df
     c_pos = np.array_split(p_tr, 3)
     c_neg = np.array_split(n_tr, 3)
+    iid_summary = {}
     for cid in range(1, 4):
         c_pts = set(c_pos[cid - 1]) | set(c_neg[cid - 1])
         cdf = train_df[train_df["patient_id"].isin(c_pts)].reset_index(drop=True)
         cdf.to_parquet(os.path.join(output_dir, f"client_{cid}.parquet"), index=False)
         cdf.to_csv(os.path.join(output_dir, f"client_{cid}.csv"), index=False)
+        n_pos = int((cdf["binary_label"] == 1).sum())
+        iid_summary[f"client_{cid}"] = {
+            "total_samples": int(len(cdf)),
+            "unique_patients": len(c_pts),
+            "positive_samples": n_pos,
+            "negative_samples": int(len(cdf) - n_pos),
+            "pneumonia_prevalence_pct": round(100.0 * n_pos / max(len(cdf), 1), 2),
+        }
 
     # 3 Non-IID Dirichlet Hospital Clients (reuses Stage 8)
     non_iid_report = generate_non_iid_partitions(data_dir=output_dir, alpha=alpha, num_clients=3, seed=seed)
@@ -114,6 +191,8 @@ def prepare_mimic_splits(
         "test_samples": int(len(test_df)),
         "zero_leakage_verified": True,
         "clinical_features": ["age", "sex", "spo2", "resp_rate", "heart_rate", "temp_c", "sbp", "dbp"],
+        "image_discovery": image_stats,
+        "iid_summary": iid_summary,
         "non_iid_summary": non_iid_report["clients"],
     }
     with open(os.path.join(output_dir, "stage9_mimic_report.json"), "w", encoding="utf-8") as f:

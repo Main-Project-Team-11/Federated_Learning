@@ -14,9 +14,11 @@ Wired to real upstream FedMed artifacts on `main`:
 """
 
 import json
+import math
 import os
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -46,6 +48,7 @@ FED_LOG_CANDIDATES = [
     ("MIMIC 8-Param Federated Log (federated_log_mimic.json)", BASE_DIR / "federated_log_mimic.json"),
     ("FedAvg Non-IID (outputs/fedavg_non_iid)", BASE_DIR / "outputs" / "fedavg_non_iid" / "federated_training_log.json"),
     ("FedProx Non-IID (outputs/fedprox_non_iid)", BASE_DIR / "outputs" / "fedprox_non_iid" / "federated_training_log.json"),
+    ("FedProx GPU Demo (outputs/gpu_demo)", BASE_DIR / "outputs" / "gpu_demo" / "federated_training_log.json"),
 ]
 
 CENT_LOG_CANDIDATES = [
@@ -110,6 +113,25 @@ def load_weight_client_stats(log_path: Path) -> dict[int, dict]:
     return latest_stats
 
 
+def load_weight_server_stats(log_path: Path) -> dict:
+    """Load latest server_aggregated_stats.json from sibling weights/ dir."""
+    weights_dir = log_path.parent / "weights"
+    if not weights_dir.exists():
+        return {}
+
+    round_dirs = sorted(
+        (d for d in weights_dir.iterdir() if d.is_dir() and d.name.startswith("round_")),
+        key=lambda d: int(d.name.split("_", 1)[1]) if d.name.split("_", 1)[1].isdigit() else -1,
+    )
+    for round_dir in reversed(round_dirs):
+        stats_file = round_dir / "server_aggregated_stats.json"
+        if stats_file.exists():
+            data = load_json(stats_file)
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
 def load_db_snapshot():
     """Read SQLite registry tables only if the DB file already exists."""
     if not DB_PATH.exists():
@@ -163,6 +185,8 @@ def extract_latest_clients(log: dict, log_path: Path | None = None) -> dict[str,
 
     latest: dict[str, dict] = {}
     weight_stats = load_weight_client_stats(log_path) if log_path is not None else {}
+    server_stats = load_weight_server_stats(log_path) if log_path is not None else {}
+    partition_counts = server_stats.get("client_sample_counts", [])
     rounds = log.get("rounds", [])
     round_losses = log.get("client_train_losses", [])
     participating = log.get("participating_clients", [])
@@ -174,11 +198,20 @@ def extract_latest_clients(log: dict, log_path: Path | None = None) -> dict[str,
             if participating and len(participating) == len(round_losses)
             else list(range(1, len(last_losses) + 1))
         )
+        partition_by_cid = {
+            int(cid): int(cnt)
+            for cid, cnt in zip(last_clients, partition_counts)
+            if isinstance(cnt, (int, float))
+        }
         for cid, loss_val in zip(last_clients, last_losses):
             ws = weight_stats.get(int(cid), {})
+            processed = ws.get("samples_trained")
+            partition = partition_by_cid.get(int(cid))
             latest[f"Hospital {cid}"] = {
                 "status": "Active",
-                "sample_count": ws.get("samples_trained", "N/A"),
+                "partition_samples": partition,
+                "processed_samples": processed,
+                "sample_count": processed if processed is not None else (partition if partition is not None else "N/A"),
                 "local_loss": loss_val,
                 "last_round": rounds[-1],
             }
@@ -186,22 +219,199 @@ def extract_latest_clients(log: dict, log_path: Path | None = None) -> dict[str,
         for cid, ws in sorted(weight_stats.items()):
             key = f"Hospital {cid}"
             if key not in latest:
+                processed = ws.get("samples_trained")
                 latest[key] = {
                     "status": "Idle (last round)",
-                    "sample_count": ws.get("samples_trained", "N/A"),
+                    "partition_samples": None,
+                    "processed_samples": processed,
+                    "sample_count": processed if processed is not None else "N/A",
                     "local_loss": ws.get("final_local_loss"),
                     "last_round": ws.get("round", "N/A"),
                 }
     elif weight_stats:
         for cid, ws in sorted(weight_stats.items()):
+            processed = ws.get("samples_trained")
             latest[f"Hospital {cid}"] = {
                 "status": "Recorded",
-                "sample_count": ws.get("samples_trained", "N/A"),
+                "partition_samples": None,
+                "processed_samples": processed,
+                "sample_count": processed if processed is not None else "N/A",
                 "local_loss": ws.get("final_local_loss"),
                 "last_round": ws.get("round", "N/A"),
             }
 
     return latest
+
+
+def build_round_chart(
+    wide_df: pd.DataFrame,
+    y_title: str,
+    is_pct: bool = False,
+    y_domain: list[float] | None = None,
+    height: int = 180,
+) -> alt.Chart:
+    """Build an Altair chart that renders clear markers for 1 round and lines+markers for >=2 rounds."""
+    long_df = wide_df.melt(id_vars="Round", var_name="Series", value_name="Value").dropna(subset=["Value"])
+    unique_rounds = sorted(long_df["Round"].unique().tolist())
+    single_point = len(unique_rounds) <= 1
+
+    x_scale = (
+        alt.Scale(domain=[unique_rounds[0] - 0.5, unique_rounds[0] + 0.5])
+        if len(unique_rounds) == 1
+        else alt.Scale(nice=True)
+    )
+    y_scale = alt.Scale(domain=y_domain) if y_domain is not None else alt.Scale(zero=True)
+    val_format = ".2%" if is_pct else ".4f"
+
+    base = alt.Chart(long_df).encode(
+        x=alt.X(
+            "Round:Q",
+            scale=x_scale,
+            axis=alt.Axis(title="Communication Round", tickMinStep=1, format="d"),
+        ),
+        y=alt.Y(
+            "Value:Q",
+            scale=y_scale,
+            axis=alt.Axis(title=y_title, format=".0%" if is_pct else ".2f"),
+        ),
+        color=alt.Color("Series:N", legend=alt.Legend(orient="bottom", title=None)),
+        tooltip=[
+            alt.Tooltip("Round:Q", title="Round", format="d"),
+            alt.Tooltip("Series:N", title="Series"),
+            alt.Tooltip("Value:Q", title=y_title, format=val_format),
+        ],
+    )
+
+    if single_point:
+        chart = base.mark_point(size=140, filled=True, opacity=0.95)
+    else:
+        chart = base.mark_line(point=alt.OverlayMarkDef(size=70, filled=True), strokeWidth=2.5)
+
+    return chart.properties(height=height, padding={"top": 6, "bottom": 2, "left": 4, "right": 4})
+
+
+def _compute_l2_from_layers(layers: dict | None) -> float | None:
+    """Compute exact full-model L2 norm from recorded per-layer L2 norms: sqrt(sum(l2^2))."""
+    if not isinstance(layers, dict) or not layers:
+        return None
+    sq_sum = 0.0
+    found = False
+    for layer_info in layers.values():
+        if isinstance(layer_info, dict) and isinstance(layer_info.get("l2_norm"), (int, float)):
+            val = float(layer_info["l2_norm"])
+            sq_sum += val * val
+            found = True
+    return math.sqrt(sq_sum) if found else None
+
+
+def load_round_comm_data(
+    log: dict,
+    log_path: Path | None,
+    selected_round: int,
+) -> dict:
+    """Gather broadcast, per-client, and aggregation metrics for a specific round."""
+    rounds = log.get("rounds", [])
+    idx = rounds.index(selected_round) if selected_round in rounds else 0
+
+    participating = log.get("participating_clients", [])
+    round_losses = log.get("client_train_losses", [])
+    global_acc_list = log.get("global_val_accuracy", [])
+    global_loss_list = log.get("global_val_loss") or log.get("global_loss") or []
+
+    losses_at_round = (
+        round_losses[idx]
+        if idx < len(round_losses) and isinstance(round_losses[idx], list)
+        else []
+    )
+    active_cids = (
+        [int(c) for c in participating[idx]]
+        if idx < len(participating) and isinstance(participating[idx], list)
+        else list(range(1, len(losses_at_round) + 1))
+    )
+    if not active_cids:
+        active_cids = [1, 2, 3]
+
+    server_stats: dict = {}
+    prev_server_stats: dict = {}
+    client_stats_by_id: dict[int, dict] = {}
+    weight_delta: dict = {}
+
+    if log_path is not None:
+        weights_dir = log_path.parent / "weights"
+        round_dir = weights_dir / f"round_{selected_round}"
+        if round_dir.exists():
+            srv_file = round_dir / "server_aggregated_stats.json"
+            if srv_file.exists():
+                server_stats = load_json(srv_file) or {}
+            delta_file = round_dir / "weight_delta.json"
+            if delta_file.exists():
+                weight_delta = load_json(delta_file) or {}
+            for cid in (1, 2, 3):
+                c_file = round_dir / f"client_{cid}_stats.json"
+                if c_file.exists():
+                    c_data = load_json(c_file)
+                    if isinstance(c_data, dict):
+                        client_stats_by_id[cid] = c_data
+
+        if selected_round > 1:
+            prev_srv_file = weights_dir / f"round_{selected_round - 1}" / "server_aggregated_stats.json"
+            if prev_srv_file.exists():
+                prev_server_stats = load_json(prev_srv_file) or {}
+
+    partition_counts = server_stats.get("client_sample_counts", [])
+    partition_by_cid = {
+        int(cid): int(cnt)
+        for cid, cnt in zip(active_cids, partition_counts)
+        if isinstance(cnt, (int, float))
+    }
+    loss_by_cid = {
+        int(cid): float(lv)
+        for cid, lv in zip(active_cids, losses_at_round)
+        if isinstance(lv, (int, float))
+    }
+    deltas_from_global = weight_delta.get("client_deltas_from_global", {})
+
+    clients_info = {}
+    for cid in (1, 2, 3):
+        c_stat = client_stats_by_id.get(cid, {})
+        c_delta = deltas_from_global.get(f"client_{cid}", {})
+        participated = cid in active_cids
+        clients_info[cid] = {
+            "participated": participated,
+            "status": "Active" if participated else "Not selected",
+            "assigned_samples": partition_by_cid.get(cid),
+            "processed_samples": c_stat.get("samples_trained"),
+            "local_loss": loss_by_cid.get(cid, c_stat.get("final_local_loss")),
+            "total_params": c_stat.get("total_params"),
+            "uploaded_l2": _compute_l2_from_layers(c_stat.get("layers")),
+            "drift_l2": c_delta.get("l2_norm_total"),
+            "cosine_sim": c_delta.get("cosine_similarity_to_global"),
+        }
+
+    total_params = server_stats.get("total_params")
+    if total_params is None:
+        for c_stat in client_stats_by_id.values():
+            if c_stat.get("total_params") is not None:
+                total_params = c_stat["total_params"]
+                break
+
+    total_assigned = (
+        sum(int(c) for c in partition_counts if isinstance(c, (int, float)))
+        if partition_counts
+        else None
+    )
+
+    return {
+        "round": selected_round,
+        "active_cids": active_cids,
+        "total_params": total_params,
+        "pre_broadcast_l2": _compute_l2_from_layers(prev_server_stats.get("layers")),
+        "post_agg_l2": _compute_l2_from_layers(server_stats.get("layers")),
+        "total_assigned_samples": total_assigned,
+        "val_accuracy": global_acc_list[idx] if idx < len(global_acc_list) else None,
+        "val_loss": global_loss_list[idx] if idx < len(global_loss_list) else None,
+        "clients": clients_info,
+    }
 
 
 def fmt_metric(val, pct: bool = False) -> str:
@@ -220,8 +430,6 @@ db_rounds, db_clients, db_checkpoints, db_active_ckpt = load_db_snapshot()
 st.title("🏥 FedMed")
 st.caption("Privacy-Preserving Federated Healthcare Platform")
 
-st.divider()
-
 
 # --------------------------------------------------
 # 4. NAVIGATION TABS
@@ -239,11 +447,7 @@ tab1, tab2, tab3 = st.tabs([
 # ==================================================
 
 with tab1:
-    st.header("Federated Training & Round Convergence")
-    st.write(
-        "Monitor federated learning progress across participating hospital clients "
-        "using real training logs and the SQLite experiment registry."
-    )
+    st.subheader("Federated Training & Round Convergence")
 
     available_logs = find_existing_fed_logs()
     source_options = [label for label, _ in available_logs]
@@ -310,80 +514,119 @@ with tab1:
         global_loss = log.get("global_val_loss") or log.get("global_loss") or []
         config = log.get("config", {}) if isinstance(log.get("config"), dict) else {}
 
-        # Summary KPI row
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Completed Rounds", len(rounds))
-        col2.metric(
-            "Global Validation Accuracy",
-            f"{accuracy[-1]:.2%}" if accuracy else "N/A",
-        )
-        col3.metric(
-            "Hospital Clients",
-            len(client_details) if client_details else "N/A",
-        )
-        col4.metric(
-            "Algorithm / Data",
-            f"{config.get('algorithm', 'FedAvg').upper()} ({config.get('distribution', 'IID')})",
-        )
+        raw_algo = str(config.get("algorithm", "fedavg")).lower()
+        algo_display = "FedProx" if raw_algo == "fedprox" else ("FedAvg" if raw_algo == "fedavg" else raw_algo.title())
+        dist_display = str(config.get("distribution", "IID"))
 
-        # Optional run metadata strip
+        # Responsive KPI row (wraps cleanly, prevents truncation)
+        with st.container(horizontal=True):
+            st.metric("Completed Rounds", len(rounds), border=True)
+            st.metric(
+                "Validation Accuracy",
+                f"{accuracy[-1]:.2%}" if accuracy else "N/A",
+                border=True,
+            )
+            st.metric(
+                "Validation Loss",
+                fmt_metric(global_loss[-1]) if global_loss else "N/A",
+                border=True,
+            )
+            st.metric(
+                "Participating Clients",
+                len(client_details) if client_details else "N/A",
+                border=True,
+            )
+            st.metric(
+                "Algorithm & Distribution",
+                f"{algo_display} · {dist_display}",
+                border=True,
+            )
+
+        # Compact Demonstration / Run Configuration card
         if config:
-            meta_parts = []
-            if config.get("fusion_type"):
-                meta_parts.append(f"Fusion: `{config['fusion_type']}`")
+            cfg_items = []
+            if config.get("rounds") is not None:
+                r_n = int(config["rounds"])
+                cfg_items.append(("Communication Rounds", f"{r_n} round" if r_n == 1 else f"{r_n} rounds"))
+            if config.get("local_epochs") is not None:
+                e_n = int(config["local_epochs"])
+                cfg_items.append(("Local Epochs", f"{e_n} epoch" if e_n == 1 else f"{e_n} epochs"))
+            if config.get("batch_size") is not None:
+                cfg_items.append(("Batch Size", str(config["batch_size"])))
+            if config.get("max_batches") is not None:
+                cfg_items.append(("Max Batches / Client", f"{config['max_batches']} batches"))
+            if raw_algo == "fedprox" and config.get("mu") is not None:
+                cfg_items.append(("FedProx μ", str(config["mu"])))
+            if config.get("device"):
+                dev_str = str(config["device"]).upper()
+                cfg_items.append(("Execution Device", "CUDA (GPU)" if "CUDA" in dev_str else dev_str))
             if config.get("vit_variant"):
-                meta_parts.append(f"Backbone: `{config['vit_variant']}`")
+                cfg_items.append(("Backbone", str(config["vit_variant"]).replace("vit_b_16", "ViT-B/16")))
+            if config.get("fusion_type"):
+                cfg_items.append(("Fusion", str(config["fusion_type"]).title()))
             if config.get("num_clinical_features") is not None:
-                meta_parts.append(f"Clinical Features: `{config['num_clinical_features']}`")
-            if config.get("mu"):
-                meta_parts.append(f"FedProx μ: `{config['mu']}`")
-            if meta_parts:
-                st.caption(" · ".join(meta_parts))
+                cfg_items.append(("Clinical Features", str(config["num_clinical_features"])))
 
-        st.divider()
+            if cfg_items:
+                with st.container(border=True):
+                    st.markdown("**Run Configuration**")
+                    st.caption(" · ".join(f"**{k}:** {v}" for k, v in cfg_items))
 
         # Training progress curves (+ centralized overlay if available)
         cent_path, cent_log = get_centralized_log()
-        st.subheader("📈 Training Progress")
+        st.markdown("#### 📈 Training Progress")
+        if len(rounds) < 2:
+            st.info(
+                "Single-round run: at least 2 communication rounds are needed for convergence trends."
+            )
+
         chart_col1, chart_col2 = st.columns(2)
 
         with chart_col1:
-            st.write("Validation Accuracy")
-            if rounds and accuracy and len(rounds) == len(accuracy):
-                acc_series = pd.DataFrame({"Round": rounds, "Federated": accuracy}).set_index("Round")
-                if (
-                    isinstance(cent_log, dict)
-                    and cent_log.get("epochs")
-                    and cent_log.get("val_accuracy")
-                    and len(cent_log["epochs"]) == len(cent_log["val_accuracy"])
-                ):
-                    cent_df = pd.DataFrame({
-                        "Round": cent_log["epochs"],
-                        "Centralized": cent_log["val_accuracy"],
-                    }).set_index("Round")
-                    acc_series = acc_series.join(cent_df, how="outer")
-                st.line_chart(acc_series)
-            else:
-                st.info("Validation accuracy data is unavailable.")
+            with st.container(border=True):
+                st.markdown("**Validation Accuracy**")
+                if rounds and accuracy and len(rounds) == len(accuracy):
+                    acc_df = pd.DataFrame({"Round": rounds, "Federated": accuracy})
+                    if (
+                        isinstance(cent_log, dict)
+                        and cent_log.get("epochs")
+                        and cent_log.get("val_accuracy")
+                        and len(cent_log["epochs"]) == len(cent_log["val_accuracy"])
+                    ):
+                        cent_df = pd.DataFrame({
+                            "Round": cent_log["epochs"],
+                            "Centralized": cent_log["val_accuracy"],
+                        })
+                        acc_df = acc_df.merge(cent_df, on="Round", how="outer")
+                    st.altair_chart(
+                        build_round_chart(acc_df, y_title="Accuracy", is_pct=True, y_domain=[0.0, 1.0]),
+                        width="stretch",
+                    )
+                else:
+                    st.info("Validation accuracy data is unavailable.")
 
         with chart_col2:
-            st.write("Validation Loss")
-            if rounds and global_loss and len(rounds) == len(global_loss):
-                loss_series = pd.DataFrame({"Round": rounds, "Federated": global_loss}).set_index("Round")
-                if (
-                    isinstance(cent_log, dict)
-                    and cent_log.get("epochs")
-                    and cent_log.get("val_loss")
-                    and len(cent_log["epochs"]) == len(cent_log["val_loss"])
-                ):
-                    cent_df = pd.DataFrame({
-                        "Round": cent_log["epochs"],
-                        "Centralized": cent_log["val_loss"],
-                    }).set_index("Round")
-                    loss_series = loss_series.join(cent_df, how="outer")
-                st.line_chart(loss_series)
-            else:
-                st.info("Global validation loss data is not available in the training log.")
+            with st.container(border=True):
+                st.markdown("**Validation Loss**")
+                if rounds and global_loss and len(rounds) == len(global_loss):
+                    loss_df = pd.DataFrame({"Round": rounds, "Federated": global_loss})
+                    if (
+                        isinstance(cent_log, dict)
+                        and cent_log.get("epochs")
+                        and cent_log.get("val_loss")
+                        and len(cent_log["epochs"]) == len(cent_log["val_loss"])
+                    ):
+                        cent_df = pd.DataFrame({
+                            "Round": cent_log["epochs"],
+                            "Centralized": cent_log["val_loss"],
+                        })
+                        loss_df = loss_df.merge(cent_df, on="Round", how="outer")
+                    st.altair_chart(
+                        build_round_chart(loss_df, y_title="BCE Loss", is_pct=False),
+                        width="stretch",
+                    )
+                else:
+                    st.info("Global validation loss data is not available in the training log.")
 
         if cent_path is not None:
             st.caption(f"Centralized overlay loaded from `{cent_path.name}`.")
@@ -402,32 +645,179 @@ with tab1:
         }
         if present_clinical:
             st.subheader("🧪 Per-Round Clinical Validation Metrics")
-            clin_df = pd.DataFrame({"Round": rounds, **present_clinical}).set_index("Round")
-            st.line_chart(clin_df)
-
-        st.divider()
+            clin_df = pd.DataFrame({"Round": rounds, **present_clinical})
+            st.altair_chart(
+                build_round_chart(clin_df, y_title="Score", is_pct=False, y_domain=[0.0, 1.0]),
+                width="stretch",
+            )
 
         # Hospital client status matrix
-        st.subheader("🏥 Hospital Client Status")
+        st.markdown("#### 🏥 Hospital Client Status")
         if client_details:
-            columns = st.columns(len(client_details))
+            columns = st.columns(len(client_details), border=True)
             for column, (name, client) in zip(columns, client_details.items()):
                 with column:
+                    status_str = client.get("status", "Unknown")
+                    last_rnd = client.get("last_round")
                     st.markdown(f"**{name}**")
-                    st.metric("Status", client.get("status", "Unknown"))
-                    sample_count = client.get("sample_count", "N/A")
-                    sample_str = f"{sample_count:,}" if isinstance(sample_count, int) else str(sample_count)
-                    st.write(f"Samples: {sample_str}")
-                    local_loss = client.get("local_loss")
-                    st.write(f"Local Loss: {fmt_metric(local_loss)}")
-                    if "last_round" in client:
-                        st.caption(f"Last updated: Round {client['last_round']}")
+                    st.caption(
+                        f"Status: **{status_str}**"
+                        + (f" · Round {last_rnd}" if last_rnd is not None else "")
+                    )
+                    part_samples = client.get("partition_samples")
+                    proc_samples = client.get("processed_samples")
+                    if part_samples is not None:
+                        st.write(f"Assigned Partition: **{part_samples:,}** samples")
+                    if proc_samples is not None:
+                        st.write(f"Processed (This Run): **{proc_samples:,}** samples")
+                    elif part_samples is None:
+                        sc = client.get("sample_count", "N/A")
+                        sc_str = f"{sc:,}" if isinstance(sc, int) else str(sc)
+                        st.write(f"Samples: **{sc_str}**")
+                    st.write(f"Local Training Loss: **{fmt_metric(client.get('local_loss'))}**")
         else:
             st.info("Hospital client information has not been recorded in this source yet.")
 
         if client_loss_df is not None and not client_loss_df.empty:
-            st.write("Per-Client Local Training Loss")
-            st.line_chart(client_loss_df.set_index("Round"))
+            with st.container(border=True):
+                st.markdown("**Per-Client Local Training Loss**")
+                st.altair_chart(
+                    build_round_chart(client_loss_df, y_title="Training Loss", is_pct=False, height=180),
+                    width="stretch",
+                )
+
+        # --------------------------------------------------
+        # FEDERATED LEARNING COMMUNICATION & AGGREGATION
+        # --------------------------------------------------
+        st.markdown("#### 🔄 Federated Learning Communication & Aggregation")
+        if rounds:
+            selected_round = st.selectbox(
+                "Inspect Communication Round",
+                rounds,
+                index=len(rounds) - 1,
+                format_func=lambda r: f"Round {r}",
+                key="comm_round_selector",
+            )
+            comm = load_round_comm_data(log, selected_log_path, selected_round)
+            total_params_str = f"{comm['total_params']:,}" if isinstance(comm["total_params"], int) else "Not available"
+            pre_l2_str = f"{comm['pre_broadcast_l2']:.2f}" if isinstance(comm["pre_broadcast_l2"], float) else "Not available"
+            post_l2_str = f"{comm['post_agg_l2']:.2f}" if isinstance(comm["post_agg_l2"], float) else "Not available"
+            local_opt_str = f"{algo_display} (μ = {config.get('mu')})" if raw_algo == "fedprox" and config.get("mu") is not None else algo_display
+
+            # B. Central Server — Global Model Broadcast
+            with st.container(border=True):
+                st.markdown("**🖥️ Central Server — Global Model Broadcast**")
+                with st.container(horizontal=True):
+                    st.metric("Round", f"Round {comm['round']}", border=True)
+                    st.metric("Global Parameters", total_params_str, border=True)
+                    st.metric("Pre-Broadcast L2 Norm", pre_l2_str, border=True)
+                    st.metric("Client Optimization", local_opt_str, border=True)
+                    st.metric("Participating Clients", len(comm["active_cids"]), border=True)
+
+            # Directional Flow: Broadcast Arrows
+            st.html(
+                """
+                <div style="text-align:center; padding: 4px 0 2px 0; color: #60a5fa; font-family: sans-serif;">
+                  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;">
+                    Broadcast Global Model Weights
+                  </div>
+                  <svg width="100%" height="30" viewBox="0 0 600 30" preserveAspectRatio="none">
+                    <line x1="300" y1="0" x2="300" y2="10" stroke="#60a5fa" stroke-width="2"/>
+                    <line x1="100" y1="10" x2="500" y2="10" stroke="#60a5fa" stroke-width="2"/>
+                    <line x1="100" y1="10" x2="100" y2="25" stroke="#60a5fa" stroke-width="2"/>
+                    <line x1="300" y1="10" x2="300" y2="25" stroke="#60a5fa" stroke-width="2"/>
+                    <line x1="500" y1="10" x2="500" y2="25" stroke="#60a5fa" stroke-width="2"/>
+                    <polygon points="95,22 105,22 100,29" fill="#60a5fa"/>
+                    <polygon points="295,22 305,22 300,29" fill="#60a5fa"/>
+                    <polygon points="495,22 505,22 500,29" fill="#60a5fa"/>
+                  </svg>
+                </div>
+                """
+            )
+
+            # C. Three Hospital Client Cards
+            h_cols = st.columns(3, border=True)
+            for col, cid in zip(h_cols, (1, 2, 3)):
+                c_info = comm["clients"][cid]
+                with col:
+                    st.markdown(f"**🏥 Hospital {cid}** · `{c_info['status']}`")
+                    assigned_str = f"{c_info['assigned_samples']:,}" if isinstance(c_info["assigned_samples"], int) else "Not available"
+                    processed_str = f"{c_info['processed_samples']:,}" if isinstance(c_info["processed_samples"], int) else "Not available"
+                    loss_str = fmt_metric(c_info["local_loss"]) if c_info["local_loss"] is not None else "Not available"
+                    c_params_str = f"{c_info['total_params']:,}" if isinstance(c_info["total_params"], int) else "Not available"
+                    c_l2_str = f"{c_info['uploaded_l2']:.2f}" if isinstance(c_info["uploaded_l2"], float) else "Not available"
+
+                    st.write(f"Assigned Samples: **{assigned_str}**")
+                    st.write(f"Processed Samples: **{processed_str}**")
+                    st.write(f"Local Training Loss: **{loss_str}**")
+                    st.write(f"Uploaded Parameters: **{c_params_str}**")
+                    st.write(f"Uploaded L2 Norm: **{c_l2_str}**")
+
+                    if c_info["drift_l2"] is not None or c_info["cosine_sim"] is not None:
+                        with st.expander("Weight Update Details"):
+                            if c_info["drift_l2"] is not None:
+                                st.caption(f"L2 Drift from Global: `{c_info['drift_l2']:.4f}`")
+                            if c_info["cosine_sim"] is not None:
+                                st.caption(f"Cosine Similarity: `{c_info['cosine_sim']:.6f}`")
+
+            # Directional Flow: Upload Arrows
+            st.html(
+                """
+                <div style="text-align:center; padding: 2px 0 4px 0; color: #34d399; font-family: sans-serif;">
+                  <svg width="100%" height="30" viewBox="0 0 600 30" preserveAspectRatio="none">
+                    <line x1="100" y1="2" x2="100" y2="18" stroke="#34d399" stroke-width="2"/>
+                    <line x1="300" y1="2" x2="300" y2="18" stroke="#34d399" stroke-width="2"/>
+                    <line x1="500" y1="2" x2="500" y2="18" stroke="#34d399" stroke-width="2"/>
+                    <line x1="100" y1="18" x2="500" y2="18" stroke="#34d399" stroke-width="2"/>
+                    <line x1="300" y1="18" x2="300" y2="27" stroke="#34d399" stroke-width="2"/>
+                    <polygon points="295,23 305,23 300,30" fill="#34d399"/>
+                  </svg>
+                  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;">
+                    Upload Local Model Updates (No Patient Data Transmitted)
+                  </div>
+                </div>
+                """
+            )
+
+            # D. Server Aggregation & Updated Global Model
+            agg_col, upd_col = st.columns([3, 2], border=True)
+            with agg_col:
+                st.markdown("**⚖️ Central Server Aggregation**")
+                st.write("Server Aggregation: **Sample-Weighted FedAvg**")
+                if raw_algo == "fedprox" and config.get("mu") is not None:
+                    st.caption(
+                        f"FedProx proximal regularization (`μ = {config['mu']}`) is applied locally on clients; "
+                        "server aggregation uses sample-weighted averaging: `w_global = Σ (n_k / N) · w_k`."
+                    )
+                else:
+                    st.caption("Server aggregation uses sample-weighted averaging: `w_global = Σ (n_k / N) · w_k`.")
+                st.write(f"Client Updates Received: **{len(comm['active_cids'])}**")
+                tot_ass_str = f"{comm['total_assigned_samples']:,}" if isinstance(comm["total_assigned_samples"], int) else "Not available"
+                st.write(f"Total Assigned Samples (N): **{tot_ass_str}**")
+                if isinstance(comm["total_assigned_samples"], int) and comm["total_assigned_samples"] > 0:
+                    weight_parts = []
+                    for cid in comm["active_cids"]:
+                        n_k = comm["clients"][cid]["assigned_samples"]
+                        if isinstance(n_k, int):
+                            weight_parts.append(f"H{cid}: {100.0 * n_k / comm['total_assigned_samples']:.1f}%")
+                    if weight_parts:
+                        st.caption("Aggregation Weights (n_k / N): " + " · ".join(weight_parts))
+
+            with upd_col:
+                st.markdown("**✅ ➜ Updated Global Model**")
+                st.write(f"Post-Aggregation L2 Norm: **{post_l2_str}**")
+                st.write(f"Global Parameters: **{total_params_str}**")
+                st.write(f"Validation Accuracy: **{fmt_metric(comm['val_accuracy'], pct=True) if comm['val_accuracy'] is not None else 'Not available'}**")
+                st.write(f"Validation Loss: **{fmt_metric(comm['val_loss']) if comm['val_loss'] is not None else 'Not available'}**")
+
+            # E. Parameter count & L2 norm explanation
+            st.caption(
+                "ℹ️ **Metric Note:** Parameter count is the number of trainable weights in `MultimodalNet`. "
+                "L2 norm is the Euclidean magnitude `||w||₂` of the weight vector. "
+                "Neither value represents model accuracy, and no raw patient data is transmitted."
+            )
+        else:
+            st.info("No communication rounds recorded in this source.")
 
     else:
         st.warning(
@@ -627,5 +1017,4 @@ with tab3:
 # 5. APPLICATION FOOTER
 # --------------------------------------------------
 
-st.divider()
 st.caption("FedMed | Federated Healthcare Research Platform")
