@@ -39,6 +39,7 @@ ENV/
 # ----------------------------
 data/raw/
 data/processed/
+data/FedMed_Data/
 data/CheXpert*/
 data/NIH*/
 data/chexpert*/
