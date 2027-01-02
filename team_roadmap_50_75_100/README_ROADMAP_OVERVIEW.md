@@ -179,7 +179,7 @@ flowchart TB
                                       ▼
   [50% MILESTONE — HETEROGENEITY, ADVANCED FUSION & MONITORING PLATFORM]
     ├── Aron: Non-IID Dirichlet client partitioning (statistical label/demographic heterogeneity).
-    ├── Akash: Transformer Encoder multimodal fusion & clinical latent pathway refinement.
+    ├── Akash: Transformer Encoder multimodal fusion & clinical latent pathway refinement. [COMPLETED]
     ├── Aswin: FedProx optimization algorithm to counter Non-IID statistical drift.
     └── Benito: First Streamlit Monitoring Dashboard (live rounds, client loss curves, comparison).
 
@@ -187,7 +187,7 @@ flowchart TB
                                       ▼
   [75% MILESTONE — PRIVACY, CLINICAL EHR INTEGRATION & EXPLAINABILITY]
     ├── Aron: Ingest and harmonize MIMIC-CXR images & linked MIMIC-IV EHR clinical data.
-    ├── Akash: ViT token hook extraction & lightweight ViT variant benchmarking.
+    ├── Akash: ViT attention hooks, lightweight ViTs (vit_s_16/vit_t_16), efficiency & pilot benchmarks [COMPLETED; full-data benchmark PENDING].
     ├── Aswin: Differential Privacy with Opacus (gradient clipping, Gaussian noise, (ε, δ) budgeting).
     └── Benito: Grad-CAM radiographic visual heatmap engine overlaid on Chest X-rays.
 
