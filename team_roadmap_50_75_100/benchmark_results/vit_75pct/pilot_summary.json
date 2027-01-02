@@ -1,0 +1,525 @@
+{
+  "generated_at": "2027-01-02T07:28:09",
+  "mode": "pilot",
+  "hardware": {
+    "device_requested": "cuda",
+    "cuda_available": true,
+    "gpu_name": "NVIDIA GeForce RTX 2050",
+    "torch_version": "2.10.0+cu130",
+    "torchvision_version": "0.25.0+cu130",
+    "dtype": "torch.float32",
+    "gpu_total_memory_mib": 4095.5
+  },
+  "config": {
+    "variants": [
+      "vit_b_16",
+      "vit_b_32",
+      "vit_s_16",
+      "vit_t_16"
+    ],
+    "data_dir": "data/processed/mimic_stage9",
+    "image_root": "data/FedMed_Data",
+    "device": "cuda",
+    "seed": 42,
+    "rounds": 2,
+    "epochs": 1,
+    "batch_size": 4,
+    "eval_batch_size": 16,
+    "max_batches": 10,
+    "lr": 0.0001,
+    "mu": 0.01,
+    "num_clients": 3,
+    "fusion_type": "transformer",
+    "num_clinical_features": 8,
+    "pos_weight": 2.062762,
+    "threshold": 0.5,
+    "warmup_iters": 5,
+    "timing_iters": 20,
+    "pretrained": false
+  },
+  "dataset_stats": {
+    "data_dir": "data/processed/mimic_stage9",
+    "image_root": "data/FedMed_Data",
+    "num_clinical_features": 8,
+    "clinical_columns": [
+      "age",
+      "sex",
+      "spo2",
+      "resp_rate",
+      "heart_rate",
+      "temp_c",
+      "sbp",
+      "dbp"
+    ],
+    "clinical_stats_loaded": true,
+    "clinical_stats": {
+      "age": {
+        "mean": 62.2367941712204,
+        "std": 16.58510278941124
+      },
+      "spo2": {
+        "mean": 96.91492456939216,
+        "std": 2.388993432590247
+      },
+      "resp_rate": {
+        "mean": 20.64453672411354,
+        "std": 4.920885865543762
+      },
+      "heart_rate": {
+        "mean": 88.80878463305312,
+        "std": 45.383569188322596
+      },
+      "temp_c": {
+        "mean": 37.05020876355651,
+        "std": 3.877309499818967
+      },
+      "sbp": {
+        "mean": 121.52962138511127,
+        "std": 19.021778293080317
+      },
+      "dbp": {
+        "mean": 64.10922028779493,
+        "std": 20.913647495815948
+      }
+    },
+    "missing_clinical_counts_train": {
+      "age": 0,
+      "sex": 0,
+      "spo2": 0,
+      "resp_rate": 11,
+      "heart_rate": 0,
+      "temp_c": 341,
+      "sbp": 117,
+      "dbp": 117
+    },
+    "missing_value_policy": "z-score then np.nan_to_num(..., nan=0.0) (train-mean imputation)",
+    "pos_weight_train_neg_over_pos": 2.062762,
+    "train_pos": 2868,
+    "train_neg": 5916,
+    "splits": {
+      "train": {
+        "num_samples": 8784,
+        "unique_patients": 4054,
+        "num_positive": 2868,
+        "num_negative": 5916,
+        "pneumonia_prevalence_pct": 32.65,
+        "majority_class_baseline_acc": 0.6735,
+        "missing_images": 0
+      },
+      "val": {
+        "num_samples": 1881,
+        "unique_patients": 868,
+        "num_positive": 617,
+        "num_negative": 1264,
+        "pneumonia_prevalence_pct": 32.8,
+        "majority_class_baseline_acc": 0.672,
+        "missing_images": 0
+      },
+      "test": {
+        "num_samples": 1959,
+        "unique_patients": 870,
+        "num_positive": 622,
+        "num_negative": 1337,
+        "pneumonia_prevalence_pct": 31.75,
+        "majority_class_baseline_acc": 0.6825,
+        "missing_images": 0
+      }
+    },
+    "non_iid_clients": {
+      "client_1": {
+        "num_samples": 764,
+        "unique_patients": 311,
+        "num_positive": 382,
+        "num_negative": 382,
+        "pneumonia_prevalence_pct": 50.0,
+        "majority_class_baseline_acc": 0.5,
+        "missing_images": 0
+      },
+      "client_2": {
+        "num_samples": 7332,
+        "unique_patients": 3459,
+        "num_positive": 2199,
+        "num_negative": 5133,
+        "pneumonia_prevalence_pct": 29.99,
+        "majority_class_baseline_acc": 0.7001,
+        "missing_images": 0
+      },
+      "client_3": {
+        "num_samples": 688,
+        "unique_patients": 284,
+        "num_positive": 287,
+        "num_negative": 401,
+        "pneumonia_prevalence_pct": 41.72,
+        "majority_class_baseline_acc": 0.5828,
+        "missing_images": 0
+      }
+    },
+    "patient_overlap": {
+      "train_val": 0,
+      "train_test": 0,
+      "val_test": 0,
+      "client_1_2": 0,
+      "client_1_3": 0,
+      "client_2_3": 0,
+      "non_iid_sum_matches_train": true
+    }
+  },
+  "variants": [
+    {
+      "variant": "vit_b_16",
+      "mode": "pilot",
+      "status": "ok",
+      "error": null,
+      "output_dir": "outputs/vit_benchmark/pilot/seed_42/vit_b_16",
+      "pretrained_requested": false,
+      "is_pretrained": false,
+      "checkpoint_selection_criterion": "lowest_val_loss (existing run_federated_simulation behavior)",
+      "per_round_validation_truncated": true,
+      "footprint": {
+        "total_params": 86608289,
+        "trainable_params": 86608289,
+        "param_bytes": 346433156,
+        "buffer_bytes": 264,
+        "raw_state_dict_bytes": 346433420,
+        "raw_state_dict_mib": 330.3847,
+        "serialized_checkpoint_bytes": 346512429,
+        "serialized_checkpoint_mib": 330.46,
+        "param_reduction_vs_vit_b_16_pct": 0.0,
+        "checkpoint_reduction_vs_vit_b_16_pct": 0.0
+      },
+      "communication": {
+        "num_clients": 3,
+        "num_rounds_assumed": 2,
+        "raw_model_payload_bytes": 346433420,
+        "broadcast_bytes_per_round": 1039300260,
+        "broadcast_mib_per_round": 991.154,
+        "upload_bytes_per_round": 1039300260,
+        "upload_mib_per_round": 991.154,
+        "combined_bytes_per_round": 2078600520,
+        "combined_mib_per_round": 1982.3079,
+        "total_bytes_over_rounds": 4157201040,
+        "total_mib_over_rounds": 3964.6159,
+        "reduction_vs_vit_b_16_pct": 0.0,
+        "note": "Theoretical raw tensor payload bytes only (parameters + buffers). Excludes serialization/protocol headers and real network bandwidth/latency; FedMed simulates FL locally."
+      },
+      "training_timing": {
+        "total_federated_time_sec": 90.693,
+        "avg_round_duration_sec": 45.347,
+        "peak_cuda_mem_training_mib": 4313.78
+      },
+      "training_history_summary": {
+        "rounds_completed": 2,
+        "best_round_val_loss_logged": 0.667809,
+        "final_val_loss_logged": 0.667809,
+        "final_val_roc_auc_logged": 0.557333
+      },
+      "full_val_metrics": {
+        "loss": 0.634257,
+        "roc_auc": 0.498128,
+        "roc_auc_undefined": false,
+        "accuracy": 0.671983,
+        "sensitivity": 0.0,
+        "specificity": 1.0,
+        "precision": 0.0,
+        "f1": 0.0,
+        "tp": 0,
+        "fp": 0,
+        "tn": 1264,
+        "fn": 617,
+        "threshold": 0.5,
+        "num_samples": 1881,
+        "num_positive": 617,
+        "num_negative": 1264,
+        "pneumonia_prevalence_pct": 32.8,
+        "majority_class_baseline_acc": 0.671983
+      },
+      "full_test_metrics": {
+        "loss": 0.626446,
+        "roc_auc": 0.482337,
+        "roc_auc_undefined": false,
+        "accuracy": 0.682491,
+        "sensitivity": 0.0,
+        "specificity": 1.0,
+        "precision": 0.0,
+        "f1": 0.0,
+        "tp": 0,
+        "fp": 0,
+        "tn": 1337,
+        "fn": 622,
+        "threshold": 0.5,
+        "num_samples": 1959,
+        "num_positive": 622,
+        "num_negative": 1337,
+        "pneumonia_prevalence_pct": 31.75,
+        "majority_class_baseline_acc": 0.682491
+      }
+    },
+    {
+      "variant": "vit_b_32",
+      "mode": "pilot",
+      "status": "ok",
+      "error": null,
+      "output_dir": "outputs/vit_benchmark/pilot/seed_42/vit_b_32",
+      "pretrained_requested": false,
+      "is_pretrained": false,
+      "checkpoint_selection_criterion": "lowest_val_loss (existing run_federated_simulation behavior)",
+      "per_round_validation_truncated": true,
+      "footprint": {
+        "total_params": 88264865,
+        "trainable_params": 88264865,
+        "param_bytes": 353059460,
+        "buffer_bytes": 264,
+        "raw_state_dict_bytes": 353059724,
+        "raw_state_dict_mib": 336.704,
+        "serialized_checkpoint_bytes": 353138733,
+        "serialized_checkpoint_mib": 336.7793,
+        "param_reduction_vs_vit_b_16_pct": -1.91,
+        "checkpoint_reduction_vs_vit_b_16_pct": -1.91
+      },
+      "communication": {
+        "num_clients": 3,
+        "num_rounds_assumed": 2,
+        "raw_model_payload_bytes": 353059724,
+        "broadcast_bytes_per_round": 1059179172,
+        "broadcast_mib_per_round": 1010.112,
+        "upload_bytes_per_round": 1059179172,
+        "upload_mib_per_round": 1010.112,
+        "combined_bytes_per_round": 2118358344,
+        "combined_mib_per_round": 2020.2239,
+        "total_bytes_over_rounds": 4236716688,
+        "total_mib_over_rounds": 4040.4479,
+        "reduction_vs_vit_b_16_pct": -1.91,
+        "note": "Theoretical raw tensor payload bytes only (parameters + buffers). Excludes serialization/protocol headers and real network bandwidth/latency; FedMed simulates FL locally."
+      },
+      "training_timing": {
+        "total_federated_time_sec": 35.17,
+        "avg_round_duration_sec": 17.585,
+        "peak_cuda_mem_training_mib": 4395.93
+      },
+      "training_history_summary": {
+        "rounds_completed": 2,
+        "best_round_val_loss_logged": 0.689771,
+        "final_val_loss_logged": 0.705548,
+        "final_val_roc_auc_logged": 0.509333
+      },
+      "full_val_metrics": {
+        "loss": 0.693065,
+        "roc_auc": 0.462247,
+        "roc_auc_undefined": false,
+        "accuracy": 0.523126,
+        "sensitivity": 0.291734,
+        "specificity": 0.636076,
+        "precision": 0.28125,
+        "f1": 0.286396,
+        "tp": 180,
+        "fp": 460,
+        "tn": 804,
+        "fn": 437,
+        "threshold": 0.5,
+        "num_samples": 1881,
+        "num_positive": 617,
+        "num_negative": 1264,
+        "pneumonia_prevalence_pct": 32.8,
+        "majority_class_baseline_acc": 0.671983
+      },
+      "full_test_metrics": {
+        "loss": 0.689916,
+        "roc_auc": 0.514749,
+        "roc_auc_undefined": false,
+        "accuracy": 0.553854,
+        "sensitivity": 0.350482,
+        "specificity": 0.648467,
+        "precision": 0.31686,
+        "f1": 0.332824,
+        "tp": 218,
+        "fp": 470,
+        "tn": 867,
+        "fn": 404,
+        "threshold": 0.5,
+        "num_samples": 1959,
+        "num_positive": 622,
+        "num_negative": 1337,
+        "pneumonia_prevalence_pct": 31.75,
+        "majority_class_baseline_acc": 0.682491
+      }
+    },
+    {
+      "variant": "vit_s_16",
+      "mode": "pilot",
+      "status": "ok",
+      "error": null,
+      "output_dir": "outputs/vit_benchmark/pilot/seed_42/vit_s_16",
+      "pretrained_requested": false,
+      "is_pretrained": false,
+      "checkpoint_selection_criterion": "lowest_val_loss (existing run_federated_simulation behavior)",
+      "per_round_validation_truncated": true,
+      "footprint": {
+        "total_params": 22376993,
+        "trainable_params": 22376993,
+        "param_bytes": 89507972,
+        "buffer_bytes": 264,
+        "raw_state_dict_bytes": 89508236,
+        "raw_state_dict_mib": 85.3617,
+        "serialized_checkpoint_bytes": 89587245,
+        "serialized_checkpoint_mib": 85.4371,
+        "param_reduction_vs_vit_b_16_pct": 74.16,
+        "checkpoint_reduction_vs_vit_b_16_pct": 74.15
+      },
+      "communication": {
+        "num_clients": 3,
+        "num_rounds_assumed": 2,
+        "raw_model_payload_bytes": 89508236,
+        "broadcast_bytes_per_round": 268524708,
+        "broadcast_mib_per_round": 256.0851,
+        "upload_bytes_per_round": 268524708,
+        "upload_mib_per_round": 256.0851,
+        "combined_bytes_per_round": 537049416,
+        "combined_mib_per_round": 512.1702,
+        "total_bytes_over_rounds": 1074098832,
+        "total_mib_over_rounds": 1024.3405,
+        "reduction_vs_vit_b_16_pct": 74.16,
+        "note": "Theoretical raw tensor payload bytes only (parameters + buffers). Excludes serialization/protocol headers and real network bandwidth/latency; FedMed simulates FL locally."
+      },
+      "training_timing": {
+        "total_federated_time_sec": 17.939,
+        "avg_round_duration_sec": 8.969,
+        "peak_cuda_mem_training_mib": 1145.94
+      },
+      "training_history_summary": {
+        "rounds_completed": 2,
+        "best_round_val_loss_logged": 0.700336,
+        "final_val_loss_logged": 0.700336,
+        "final_val_roc_auc_logged": 0.493333
+      },
+      "full_val_metrics": {
+        "loss": 0.696738,
+        "roc_auc": 0.533103,
+        "roc_auc_undefined": false,
+        "accuracy": 0.454545,
+        "sensitivity": 0.623987,
+        "specificity": 0.371835,
+        "precision": 0.326548,
+        "f1": 0.428731,
+        "tp": 385,
+        "fp": 794,
+        "tn": 470,
+        "fn": 232,
+        "threshold": 0.5,
+        "num_samples": 1881,
+        "num_positive": 617,
+        "num_negative": 1264,
+        "pneumonia_prevalence_pct": 32.8,
+        "majority_class_baseline_acc": 0.671983
+      },
+      "full_test_metrics": {
+        "loss": 0.698646,
+        "roc_auc": 0.524486,
+        "roc_auc_undefined": false,
+        "accuracy": 0.453803,
+        "sensitivity": 0.686495,
+        "specificity": 0.34555,
+        "precision": 0.327957,
+        "f1": 0.443867,
+        "tp": 427,
+        "fp": 875,
+        "tn": 462,
+        "fn": 195,
+        "threshold": 0.5,
+        "num_samples": 1959,
+        "num_positive": 622,
+        "num_negative": 1337,
+        "pneumonia_prevalence_pct": 31.75,
+        "majority_class_baseline_acc": 0.682491
+      }
+    },
+    {
+      "variant": "vit_t_16",
+      "mode": "pilot",
+      "status": "ok",
+      "error": null,
+      "output_dir": "outputs/vit_benchmark/pilot/seed_42/vit_t_16",
+      "pretrained_requested": false,
+      "is_pretrained": false,
+      "checkpoint_selection_criterion": "lowest_val_loss (existing run_federated_simulation behavior)",
+      "per_round_validation_truncated": true,
+      "footprint": {
+        "total_params": 6186593,
+        "trainable_params": 6186593,
+        "param_bytes": 24746372,
+        "buffer_bytes": 264,
+        "raw_state_dict_bytes": 24746636,
+        "raw_state_dict_mib": 23.6002,
+        "serialized_checkpoint_bytes": 24825389,
+        "serialized_checkpoint_mib": 23.6753,
+        "param_reduction_vs_vit_b_16_pct": 92.86,
+        "checkpoint_reduction_vs_vit_b_16_pct": 92.84
+      },
+      "communication": {
+        "num_clients": 3,
+        "num_rounds_assumed": 2,
+        "raw_model_payload_bytes": 24746636,
+        "broadcast_bytes_per_round": 74239908,
+        "broadcast_mib_per_round": 70.8007,
+        "upload_bytes_per_round": 74239908,
+        "upload_mib_per_round": 70.8007,
+        "combined_bytes_per_round": 148479816,
+        "combined_mib_per_round": 141.6014,
+        "total_bytes_over_rounds": 296959632,
+        "total_mib_over_rounds": 283.2028,
+        "reduction_vs_vit_b_16_pct": 92.86,
+        "note": "Theoretical raw tensor payload bytes only (parameters + buffers). Excludes serialization/protocol headers and real network bandwidth/latency; FedMed simulates FL locally."
+      },
+      "training_timing": {
+        "total_federated_time_sec": 12.168,
+        "avg_round_duration_sec": 6.084,
+        "peak_cuda_mem_training_mib": 382.05
+      },
+      "training_history_summary": {
+        "rounds_completed": 2,
+        "best_round_val_loss_logged": 0.662193,
+        "final_val_loss_logged": 0.662193,
+        "final_val_roc_auc_logged": 0.469333
+      },
+      "full_val_metrics": {
+        "loss": 0.633965,
+        "roc_auc": 0.540578,
+        "roc_auc_undefined": false,
+        "accuracy": 0.671983,
+        "sensitivity": 0.0,
+        "specificity": 1.0,
+        "precision": 0.0,
+        "f1": 0.0,
+        "tp": 0,
+        "fp": 0,
+        "tn": 1264,
+        "fn": 617,
+        "threshold": 0.5,
+        "num_samples": 1881,
+        "num_positive": 617,
+        "num_negative": 1264,
+        "pneumonia_prevalence_pct": 32.8,
+        "majority_class_baseline_acc": 0.671983
+      },
+      "full_test_metrics": {
+        "loss": 0.635417,
+        "roc_auc": 0.464691,
+        "roc_auc_undefined": false,
+        "accuracy": 0.682491,
+        "sensitivity": 0.0,
+        "specificity": 1.0,
+        "precision": 0.0,
+        "f1": 0.0,
+        "tp": 0,
+        "fp": 0,
+        "tn": 1337,
+        "fn": 622,
+        "threshold": 0.5,
+        "num_samples": 1959,
+        "num_positive": 622,
+        "num_negative": 1337,
+        "pneumonia_prevalence_pct": 31.75,
+        "majority_class_baseline_acc": 0.682491
+      }
+    }
+  ]
+}

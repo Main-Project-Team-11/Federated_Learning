@@ -40,11 +40,38 @@ FedAvg compatibility:
   - model.state_dict()  returns all parameters for aggregation.
   - model.load_state_dict(weights)  loads aggregated global weights.
 """
+import warnings
+
 import torch
 import torch.nn as nn
 from torchvision import models as tv_models
+from torchvision.models.vision_transformer import VisionTransformer
 from models.clinical_encoder import ClinicalEncoder
 from models.transformer_fusion import TransformerFusion
+from models.vit_attention_hook import VitAttentionHook
+
+
+# Custom lightweight ViT architectures built directly with torchvision's
+# VisionTransformer (no external timm dependency). None ship torchvision
+# pretrained weights; requesting pretrained=True warns and initializes randomly.
+LIGHTWEIGHT_VIT_CONFIGS: dict[str, dict[str, int]] = {
+    "vit_s_16": {
+        "image_size": 224,
+        "patch_size": 16,
+        "num_layers": 12,
+        "num_heads": 6,
+        "hidden_dim": 384,
+        "mlp_dim": 1536,
+    },
+    "vit_t_16": {
+        "image_size": 224,
+        "patch_size": 16,
+        "num_layers": 12,
+        "num_heads": 3,
+        "hidden_dim": 192,
+        "mlp_dim": 768,
+    },
+}
 
 
 # ---------------------------------------------------------------------------
@@ -70,11 +97,14 @@ class ImageEncoder(nn.Module):
 
     Args:
         embed_dim:   Target image embedding dimension (default: 256).
-        vit_variant: Name of the torchvision ViT model function
-                     (e.g. "vit_b_16", "vit_b_32", "vit_l_16").
-        pretrained:  If True, loads ImageNet-pretrained weights from torchvision.
-                     If False, initializes with random weights (safe for offline
-                     environments and unit testing).
+        vit_variant: Name of a torchvision ViT model function
+                     (e.g. "vit_b_16", "vit_b_32", "vit_l_16") or a custom
+                     lightweight variant ("vit_s_16", "vit_t_16").
+        pretrained:  If True, loads ImageNet-pretrained weights from torchvision
+                     when available. Custom lightweight variants do not have
+                     torchvision pretrained weights and emit an explicit warning
+                     before falling back to random initialization. Check
+                     ``self.is_pretrained`` for actual initialization status.
     """
 
     def __init__(
@@ -85,31 +115,60 @@ class ImageEncoder(nn.Module):
     ) -> None:
         super().__init__()
 
-        # Resolve the requested torchvision ViT constructor
-        if not hasattr(tv_models, vit_variant):
+        self.vit_variant = vit_variant
+        self.pretrained_requested = bool(pretrained)
+        self.is_pretrained = False
+
+        if vit_variant in LIGHTWEIGHT_VIT_CONFIGS:
+            if pretrained:
+                msg = (
+                    f"[ImageEncoder] WARNING: Pretrained weights are unavailable "
+                    f"for custom lightweight variant '{vit_variant}'. "
+                    f"Falling back to random initialization."
+                )
+                warnings.warn(msg, UserWarning, stacklevel=2)
+                print(msg)
+            self.vit = VisionTransformer(**LIGHTWEIGHT_VIT_CONFIGS[vit_variant])
+            self.is_pretrained = False
+        elif hasattr(tv_models, vit_variant) and callable(getattr(tv_models, vit_variant)):
+            vit_fn = getattr(tv_models, vit_variant)
+            if pretrained:
+                try:
+                    self.vit = vit_fn(weights="DEFAULT")
+                    self.is_pretrained = True
+                except Exception:
+                    # Fallback for environments where weights cannot be downloaded
+                    msg = (
+                        f"[ImageEncoder] WARNING: Could not load pretrained weights "
+                        f"for '{vit_variant}'. Falling back to random initialization."
+                    )
+                    warnings.warn(msg, UserWarning, stacklevel=2)
+                    print(msg)
+                    self.vit = vit_fn(weights=None)
+                    self.is_pretrained = False
+            else:
+                self.vit = vit_fn(weights=None)
+                self.is_pretrained = False
+        else:
+            supported = ["vit_b_16", "vit_b_32", "vit_l_16", "vit_l_32", "vit_h_14"]
+            supported.extend(sorted(LIGHTWEIGHT_VIT_CONFIGS.keys()))
             raise ValueError(
                 f"Unsupported ViT variant '{vit_variant}'. "
-                f"Available torchvision ViT models include: "
-                f"vit_b_16, vit_b_32, vit_l_16, vit_l_32, vit_h_14."
+                f"Supported ViT variants: {', '.join(supported)}."
             )
 
-        vit_fn = getattr(tv_models, vit_variant)
+        if (
+            not hasattr(self.vit, "heads")
+            or not hasattr(self.vit.heads, "head")
+            or not isinstance(self.vit.heads.head, nn.Linear)
+        ):
+            raise ValueError(
+                f"Unsupported ViT variant '{vit_variant}': expected a torchvision "
+                f"VisionTransformer exposing 'heads.head' as nn.Linear."
+            )
 
-        # Load with or without pretrained weights
-        if pretrained:
-            try:
-                self.vit = vit_fn(weights="DEFAULT")
-            except Exception:
-                # Fallback for environments where weights cannot be downloaded
-                print(
-                    f"[ImageEncoder] WARNING: Could not load pretrained weights "
-                    f"for '{vit_variant}'. Falling back to random initialization."
-                )
-                self.vit = vit_fn(weights=None)
-        else:
-            self.vit = vit_fn(weights=None)
-
-        # Determine the ViT's native head input dimension (e.g. 768 for vit_b_*)
+        # Determine the ViT's native head input dimension (e.g. 768 for vit_b_*,
+        # 384 for vit_s_16, 192 for vit_t_16)
         vit_head_in_features: int = self.vit.heads.head.in_features
 
         # Replace the classification head with a projection layer to embed_dim
@@ -117,15 +176,36 @@ class ImageEncoder(nn.Module):
 
         self.embed_dim = embed_dim
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, return_attention: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         Args:
             x: Chest X-ray images [B, 3, 224, 224], float32, ImageNet normalized.
+            return_attention: If True, also return a detached CLS-to-patch
+                self-attention map [B, grid_height, grid_width] normalized per
+                sample to [0.0, 1.0]. Intended for explainability in eval mode;
+                does not modify the module's train/eval state.
 
         Returns:
-            Visual embeddings [B, embed_dim], float32.
+            When ``return_attention=False``:
+                Visual embeddings [B, embed_dim], float32.
+            When ``return_attention=True``:
+                Tuple ``(visual_embeddings [B, embed_dim], attention_map [B, H_p, W_p])``.
+                For example, ``[B, 14, 14]`` for ``vit_b_16`` and ``[B, 7, 7]``
+                for ``vit_b_32`` on 224x224 inputs.
         """
-        return self.vit(x)
+        if not return_attention:
+            return self.vit(x)
+
+        hook = VitAttentionHook(self.vit)
+        try:
+            with hook.capture():
+                h_img = self.vit(x)
+                attention_map = hook.get_spatial_attention_map()
+        finally:
+            hook.clear()
+        return h_img, attention_map
 
 
 # ---------------------------------------------------------------------------
@@ -338,19 +418,40 @@ class MultimodalNet(nn.Module):
             )
 
     def forward(
-        self, images: torch.Tensor, clinical_features: torch.Tensor
-    ) -> torch.Tensor:
+        self,
+        images: torch.Tensor,
+        clinical_features: torch.Tensor,
+        return_attention: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         End-to-end forward pass through both modalities.
 
         Args:
             images:            Chest X-ray images [B, 3, 224, 224], float32.
             clinical_features: Clinical features  [B, num_clinical_features], float32.
+            return_attention:  If True, also return a detached CLS-to-patch
+                               self-attention map [B, grid_height, grid_width]
+                               normalized per sample to [0.0, 1.0]. Intended for
+                               explainability in evaluation mode (``model.eval()``
+                               with ``torch.no_grad()``); does not silently change
+                               the model's training/evaluation state. The returned
+                               map is a CLS-to-patch attention visualization, not
+                               gradient-based Grad-CAM.
 
         Returns:
-            Unnormalized logits [B, 1], float32.
+            When ``return_attention=False``:
+                Unnormalized logits [B, 1], float32.
+            When ``return_attention=True``:
+                Tuple ``(logits [B, 1], attention_map [B, H_p, W_p])``.
         """
-        h_img = self.image_encoder(images)
+        if return_attention:
+            h_img, attention_map = self.image_encoder(images, return_attention=True)
+        else:
+            h_img = self.image_encoder(images)
+
         h_clin = self.clinical_encoder(clinical_features)
         logits = self.fusion_classifier(h_img, h_clin)
+
+        if return_attention:
+            return logits, attention_map
         return logits
